@@ -1,5 +1,6 @@
 node_modules/
 .DS_Store
 .harteburn/board.json
+.harteburn/board.ok.json
 .harteburn/board.md
 .harteburn/handoff*.md

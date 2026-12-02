@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.28.5 — 2026-12-02
+
+**The team reads a design before you are asked about it, a timebox overrun is shown instead of refused, Done may hold 12 lines, and the board page shows only what it accepted.**
+
+**A design is read by the team before you are asked about it (ratified 2026-11-29).** When a session writes a design or a PRD (a `.md` or `.html` whose name has design, PRD, spec or acceptance, or that sits in a `design/` folder; never the roles' own notes, retros, a design system or a page whose name starts with "_"), HarteBurn records it and tells the session the rule at once. Until Product, the Architect or the Architecture Lead has run after that write, the session's question boxes to you are refused, naming the design and how to record a review done by hand. A question typed in chat can't be refused; the reminder at the write is its guard.
+
+**Done may hold 12 outcome lines (2026-11-29: "8 is arbitrary").** Still only what the persona sees, never the build's fixes; 12 is the same as the open-rows limit.
+
+**A timebox overrun is shown, never refused (2026-11-16).** The board shows "over" and "⚠ over 2×" for a piece or a beat; it no longer refuses the record until a dated continue or replan. A replan must still be dated and carry its price or timebox.
+
+**The board page is honest about what it shows.** It shows only the last record the board accepted, so a refused record never reaches your page, and "Updated N min ago" is right again (it read "No update for 3,800 min" on a current board). Done evidence that writes a ratio rounded up ("35 / 37 = 95 %") is refused until it is exact to one decimal, so a near miss never reads as met.
+
+**A piece judged by reading gets your pass bar.** For a piece judged on wording or summary quality, Frame asks you for one example that passes and one that fails, and the Prover proves your bar, not its own reading.
+
+**A piece begun before the repo's first commit can be Done, and a Security re-check that names the run it re-checks reads as fixed.** Two board fixes in `scripts/board-security.mjs`.
+- **A piece started before any commit starts at the empty tree.** It used to be refused for good with "no start commit". Its Security prompt is now `--prompt 4b825dc642cb HEAD <record> <piece>`, and the review covers everything committed. A piece whose start stamp was removed after a commit existed is still refused.
+- **"F1 (medium), from toolu_…: fixed" is a fixed finding.** A holds that re-checked a finding and named its run, with or without the comma, was read as an open medium and stored as "does not hold". "not fixed" and "fixed? no" are still open. A refusal stored that way clears at the next render while its run is still on file and now reads holds.
+- **A refusal caused only by files on disk names them.** When a holds covers HEAD's commits and only uncommitted or untracked files on the table are new to it, the refusal lists them.
+
+**The architecture brief may be up to 48,000 characters (staff 2026-11-21).** A real repo's brief passed 43,000; five parts hold 48,430, so 48,000 still fits the hook with 430 to spare. Copy `templates/scripts/brief-stamp.mjs` and its test into each repo (`MAX_BRIEF_CHARS` 48000, `MAX_PARTS` 5); the compiler's hard limit says the same.
+
 ## 0.28.4 — 2026-11-16
 
 **You name a test account with a click, and an attack test runs wherever its defence runs, on your machine.**

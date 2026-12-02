@@ -489,7 +489,36 @@ function changedIn(root, from, to, res) {
  * has none, and the start is the head). end = the start of the first piece that started after it
  * ended, or none while it is the latest (then HEAD and the working tree); a reopen only widens it.
  */
-function pieceStart(root, st) {
+/** The empty tree's id in this repo's hash: the start of a piece that began before the repo had any
+ * commit (board find 18ae7cb832), so its range is everything committed. */
+const emptyTree = (root) => git(root, ["hash-object", "-t", "tree", "--stdin"], { input: "" }).trim();
+/** `x` when it is a commit id exactCommit accepts or this repo's empty tree, else "". */
+const exactStart = (root, x) => (FULL.test(String(x)) && x === emptyTree(root) ? x : exactCommit(root, x));
+/**
+ * A piece with no head stamp started before the repo's first commit: the board saw no commit when the
+ * record opened (no `opened_head`, not even an empty one) and the piece has no `from_head`, and it
+ * started before every root commit on HEAD's history was committed, after head stamps existed. Any
+ * other piece with no head is legacy (exempt) or had it removed, and stays refused (a missing or
+ * unreadable start time fails closed).
+ */
+function beforeFirstCommit(root, st, stamps) {
+  if (!st || st.head != null || st.from_head != null || stamps?.opened_head != null) return false;
+  const begun = Date.parse(String(st.started_at ?? ""));
+  if (!Number.isFinite(begun)) return false;
+  // A piece the legacy rule exempts (opened and started before head stamps) had no head for that
+  // reason, and stays exempt, never held from the empty tree.
+  const from = Date.parse(HEADS_FROM);
+  if (Date.parse(String(stamps?.opened_at ?? "")) < from && begun < from) return false;
+  let roots;
+  try {
+    roots = git(root, ["log", "--max-parents=0", "--format=%ct", "HEAD", "--"]).split("\n").filter(Boolean).map(Number);
+  } catch {
+    return false;
+  }
+  return roots.length > 0 && roots.every((t) => Number.isFinite(t) && begun < t * 1000);
+}
+function pieceStart(root, st, stamps) {
+  if (beforeFirstCommit(root, st, stamps)) return emptyTree(root);
   const head = exactCommit(root, st.head);
   if (!head) throw new Error("head is not a commit");
   if (!st.from_head) return head;
@@ -499,17 +528,17 @@ function pieceStart(root, st) {
   return git(root, ["merge-base", "--end-of-options", head, from]).trim();
 }
 function pieceRange(root, rec, stamps, n) {
-  const start = pieceStart(root, stamps.pieces[n]);
+  const start = pieceStart(root, stamps.pieces[n], stamps);
   const ended = Date.parse(String(stamps.pieces[n].ended_at ?? ""));
   let next = null, first = Infinity;
   for (const q of rec.pieces || []) {
     const sq = stamps.pieces?.[q.n];
     const begun = Date.parse(String(sq?.started_at ?? ""));
-    if (q.n === n || !sq?.head || !(begun >= ended) || begun >= first) continue;
+    if (q.n === n || !(sq?.head || beforeFirstCommit(root, sq, stamps)) || !(begun >= ended) || begun >= first) continue;
     first = begun;
     next = q.n;
   }
-  return { start, end: next == null ? null : pieceStart(root, stamps.pieces[next]), next };
+  return { start, end: next == null ? null : pieceStart(root, stamps.pieces[next], stamps), next };
 }
 
 /** The table's paths in `text`, sorted, or null: what the lock reads from the house rules. */
@@ -700,12 +729,14 @@ export const SEVERE_FROM = "2026-11-06T01:00:00Z";
 // "Finding 1, medium: ...", "F3 (medium), step 3", "F1-r2 (medium)", "F2 [high] ...", "critical: ..."), with
 // bold, a bullet, a checkbox, a list number, a heading mark or a table cell before it, or "Severity: high"
 // anywhere; prose that says "not high:" is no label. A re-check says fixed right after the label ("F1
-// (medium): fixed ..."); "not fixed" further on, or "fixed? no", is still open.
+// (medium): fixed ..."), or right after the run it re-checks, named by its id ("F1 (medium), from
+// toolu_011p…: fixed", comma or not; board find 5d2c81e0a4); "not fixed" further on, "fixed? no", or a
+// "from" naming anything but a run id, is still open.
 const SEV = "(?:critical|high|medium)";
 const ID = "(?:finding\\s*)?(?:[A-Za-z]{1,4}[\\s-]?)?\\d+(?:[.-]\\w+)*";
 const LABEL = new RegExp(`^(?:${ID})?\\s*[.:,|\\-–—]?\\s*(?:[(\\[]\\s*${SEV}\\b[^)\\]]*[)\\]]|${SEV}\\s*[:,.|])`, "i");
 const SEVERITY_FIELD = new RegExp(`\\bseverity\\s*[:=]\\s*${SEV}\\b`, "i");
-const RECHECK = /^\s*[:\-–—.,]?\s*(?:is\s+|now\s+)?(?:fixed|closed|resolved)\b(?!\s*\?)/i;
+const RECHECK = /^(?:\s*,?\s*from\s+toolu_[\w…]+)?\s*[:\-–—.,]?\s*(?:is\s+|now\s+)?(?:fixed|closed|resolved)\b(?!\s*\?)/i;
 const openSevere = (l) => { const m = LABEL.exec(l); return m ? !RECHECK.test(l.slice(m[0].length)) : SEVERITY_FIELD.test(l); };
 const bare = (l) => l.replace(/\*\*|__/g, "").trim().replace(/^(?:\|\s*)?(?:[-*•+]\s*)?(?:\[[ xX]\]\s*)?(?:\d+[.)]\s*)?(?:#+\s*)?/, "");
 /** The first open medium, high or critical finding a reply lists, or "". On the verdict line, only what
@@ -956,7 +987,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
     // With no table, a piece with no start commit has nothing to be held to (a repo with no table
     // holds nothing; the board shows NO_TABLE).
     if (!st?.head && !globs && !(stamps?.opened_head && tableGlobsAt(root, stamps.opened_head))) continue;
-    if (!st?.head) {
+    if (!st?.head && !beforeFirstCommit(root, st, stamps)) {
       // A piece never started on the board has no start to stamp: refusals() names it ("done but never
       // started"), from DONE_RULES_FROM. Otherwise exempt only when both of the board's stamps predate head stamps: the record's first-seen
       // opening and the piece's start. A missing or unreadable date is not exempt (fail closed).
@@ -1003,10 +1034,10 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       const started = Date.parse(st.started_at || "") || 0;
       const covering = all.filter((x) =>
         Date.parse(x.ts) > started &&
-        exactCommit(root, x.base) && exactCommit(root, x.head) &&
+        exactStart(root, x.base) && exactCommit(root, x.head) &&
         // The base is exactly the piece's start: the only base the refusal names, and the only one the
         // lost-run check hashes, so no verdict counts that could vanish unseen (Security, round 10).
-        exactCommit(root, x.base) === start && isAncestor(root, x.head, "HEAD") && covers(x.head) && sameLocal(x));
+        exactStart(root, x.base) === start && isAncestor(root, x.head, "HEAD") && covers(x.head) && sameLocal(x));
       const finding = (x) => x.first.replace(/^does not hold\b\s*[:.,—-]*\s*/i, "").trim();
       const accepted = (x) => {
         const f = finding(x);
@@ -1022,7 +1053,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       // Judged on committed code only (to HEAD while the piece is at the tip, never the working tree).
       const stillAbout = (head) => !exactCommit(root, head) || (end && isAncestor(root, end, head)) || !reallyChanged(root, head, end || "HEAD", re).length;
       st.refused ||= [];
-      const standing = all.filter((x) => x.word === "does not hold" && Date.parse(x.ts) > started && exactCommit(root, x.base) === start);
+      const standing = all.filter((x) => x.word === "does not hold" && Date.parse(x.ts) > started && exactStart(root, x.base) === start);
       // While its run is readable, a stored refusal's fields are the run's: none typed into the stamps
       // stands (Prover round 6).
       for (const x of standing) {
@@ -1030,6 +1061,11 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         if (y) Object.assign(y, { ts: x.ts, head: x.head, first: x.first, word: x.word });
         else st.refused.push({ id: x.id, ts: x.ts, head: x.head, first: x.first, word: x.word });
       }
+      // The same rule for the word: a stored refusal whose own run the board reads now as holds (the same
+      // transcript and prompt hash, on this piece's start) was the parser misreading a re-check, never
+      // the reviewer's verdict, and goes. Only a readable run drops one: a stored `first` is never re-read
+      // (owner ch, "Yes, re-read", 2026-12-02, on the Architect's ruling for board find 5d2c81e0a4).
+      st.refused = st.refused.filter((y) => y.cleared || !all.some((x) => x.id === y.id && x.word === "holds" && exactStart(root, x.base) === start));
       const open = () => (st.refused || []).filter((x) => !x.cleared);
       const before = (x, h) => Date.parse(x.ts) < Date.parse(h.ts);
       const names = (h, x) => (h.named || []).some((y) => y.id === x.id && y.first === x.first);
@@ -1151,7 +1187,14 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       // No open refusal is left here unaccepted: a holds that names fewer was refused above.
       const v = covering.find((x) => x.word === "holds" && honest(x)) || covering.find((x) => accepted(x));
       if (!v) {
-        res.problems.push(`${at} changes security-domain paths (${listed(hit)}) with no Security verdict on them: ${dispatchIt}`);
+        // When a holds covers HEAD's commits and only files on disk are new to it, name them: an untracked
+        // file under a `**` row otherwise blocks the piece with no word of why (hbeat-1, 2026-12-01).
+        const tip = end ? "" : commitOf(root, "HEAD");
+        const near = tip && all.find((x) => x.word === "holds" && honest(x) && Date.parse(x.ts) > started && exactStart(root, x.base) === start &&
+          exactCommit(root, x.head) && isAncestor(root, x.head, "HEAD") && sameLocal(x) && !changedIn(root, x.head, tip, re).length);
+        const loose = near ? changedSince(root, tip, re) : [];
+        const why = loose.length ? `Security review ${near.id} covers HEAD's commits but not these uncommitted or untracked files on the table: ${listed(loose)}; remove them, or ` : "";
+        res.problems.push(`${at} changes security-domain paths (${listed(hit)}) with no Security verdict on them: ${why}${dispatchIt}`);
         continue;
       }
       const seen = { dispatch: v.id, verdict: v.word, head: v.head, at: v.ts, ...(delta.length && { local: key }) };
@@ -1382,9 +1425,11 @@ const listed = (hit) => hit.slice(0, 5).join(", ") + (hit.length > 5 ? ` (+${hit
 
 /** The hashes of this piece's canonical Security prompts: base its start, head any commit since. */
 function canonicalHashes(root, start, delta = []) {
-  const base = commitOf(root, start);
+  // A piece begun before the first commit starts at the empty tree: every commit on HEAD may be a head.
+  const tree = start === emptyTree(root);
+  const base = tree ? start : commitOf(root, start);
   // Every head a covering verdict may name (base..HEAD), never fewer than `covering` accepts.
-  const heads = [base, ...git(root, ["rev-list", "--end-of-options", `${base}..HEAD`]).split("\n").filter(Boolean)];
+  const heads = [...(tree ? [] : [base]), ...git(root, ["rev-list", "--end-of-options", tree ? "HEAD" : `${base}..HEAD`]).split("\n").filter(Boolean)];
   return new Set(heads.map((h) => createHash("sha256").update(securityPrompt(base, h, delta)).digest("hex")));
 }
 
@@ -1436,6 +1481,10 @@ const startedDirectly = () => {
 if (process.argv[1] && startedDirectly() && process.argv[2] === "--prompt") {
   const root = process.cwd();
   const [base, head] = process.argv.slice(3, 5).map((x) => commitOf(root, String(x || "")));
+  // The start of a piece begun before the first commit is the empty tree, by its full id or the 12
+  // characters the board's refusal prints; only as the base, never the head (board find 18ae7cb832).
+  const given = String(process.argv[3] || "").toLowerCase(), tree = emptyTree(root);
+  const start = base || (/^[0-9a-f]{12,}$/.test(given) && tree.startsWith(given) ? tree : "");
   const [id, n] = process.argv.slice(5, 7);
   let local = [], refused = [];
   try {
@@ -1455,8 +1504,8 @@ if (process.argv[1] && startedDirectly() && process.argv[2] === "--prompt") {
     local = null;
     process.stderr.write(`board-security.mjs --prompt: ${e.message}\n`);
   }
-  if (!base || !head || !local) {
+  if (!start || !head || !local) {
     process.stderr.write("usage: board-security.mjs --prompt <the piece's start commit> <HEAD> [<record id> <piece>]; both must be commits in this repo\n");
     process.exitCode = 2;
-  } else process.stdout.write(securityPrompt(base, head, local, refused) + "\n");
+  } else process.stdout.write(securityPrompt(start, head, local, refused) + "\n");
 }

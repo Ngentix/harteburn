@@ -36,7 +36,7 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
    - **The board refuses**: `board-md.mjs` names each problem and its reason at the board's top and
      on stderr, exits 1, and the reminder repeats it each prompt until the record is put right.
    - **`done_when` is the board**: the checklist of what defines Done, 15 lines or
-     fewer, grouped by outcome, never by file. ⭐ **At most 8 outcome lines, what the persona sees;
+     fewer, grouped by outcome, never by file. ⭐ **At most 12 outcome lines, what the persona sees;
      never a fixed bug**. A find and its fix live in `items`. Product's Frame numbers go into its
      lines. Each outcome line's `proven` says where it is proven and how (`production:`, `canary:` or
      `stub:`, with its read); its `read_by`, `earliest` and `waits_for` follow Product's charter ("who
@@ -97,19 +97,19 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
      exactly its case, or is marked an estimate (`measured`; the board refuses neither by Slices' end).
    - **Rules hold**: the Architect's charter, "At Ready" (15 min).
 4. **Slices (Tech Lead, the Lead's pricing if bundled).** **Number the pieces** 1..N in `pieces`,
-   quick win first, each with its `check`, proven and demoed locally (no step waits on a push or deploy; production is read once, at the bundled release), its `price` (build minutes: the Lead's "A
-   price is the build") and its `timebox`. **The Prover's Mode 0** runs on the Done lines now: any line
+   quick win first, each with its `check`, proven and demoed locally (no step waits on a push or deploy; production is read once, at the bundled release), its `price` (build minutes) and its `timebox`.
+   **A piece judged by reading** (summary quality, wording) gets the owner's pass bar now, an example
+   passing and one failing, in its `check`; the Prover proves that bar, not its own reading. **The Prover's Mode 0** runs on the Done lines now: any line
    it returns as "cannot pass in this objective" is cut or reshaped with Product and the owner
    before Build. **A find while building** gets Product's triage, one of three answers: a fix inside
    the piece it blocks, a new numbered piece (the owner's go), or a row on a named objective's
-   priced list; never an automatic deferral. Product's triage list (`docs/triage.md`) has a `regression of this diff?` column, the Prover's y or n: a y is fixed inside its piece and never goes on the list (the board refuses a y row on the list, and a y item dropped or blocked). A piece added after Slices carries `holds_back` ("<what> by ~N h") for the owner. Each slice rides the project's **release cadence** (the
+   priced list; never an automatic deferral. Product's triage list (`docs/triage.md`) has a `regression of this diff?` column, the Prover's y or n: a y is fixed inside its piece, never listed, dropped or blocked (the board refuses each). A piece added after Slices carries `holds_back` ("<what> by ~N h") for the owner. Each slice rides the project's **release cadence** (the
    Lead's charter); with no `Release cadence:` line in its house rules, ask the owner once and add it.
-   **Design**: mark each piece that changes anything a person sees `"design": "consult"` or `"full"`
-   (the Designer's "Two depths"). A full pass: `harteburn:designer` makes mockups (30 min), the Tech
-   Lead publishes them, and the owner's blend is approved before that piece's Build, as its `mockup`.
-   Each visible screen a piece changes goes in its `screens` for the fidelity check at Done.
+   **Design**: mark each piece that changes anything a person sees `"design": "consult"` or `"full"`.
+   A full pass: the Designer's mockups (30 min), published; the owner's blend is approved before that piece's Build, as its `mockup`.
+   Each screen it changes goes in `screens`, for Done's fidelity check.
    **Give Build a timebox per slice** (the build beat's `timebox`, from the slices' sizes) and,
    past 2×, offer the owner a cut.
 5. Report: the checklist, the Frame's numbers and the slices. Then start the first slice. **A started
-   piece keeps its scope; each 2× of its price stops it**; a production fix is its own piece, `kind:
+   piece keeps its scope**; a production fix is its own piece, `kind:
    "prod-fix"`; an item that waits on an owner act sets `owner_act`. The board names each format.

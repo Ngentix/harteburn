@@ -25,7 +25,7 @@ Run the Done review. **Timebox: 10 min.**
    > Done lines: <the board record's `done_when`, each line with its state>. The evidence:
    > <evidence file path>. Write your verdict to `docs/reviews/<id>-<date>-done.md`, one verdict
    > per Done line.
-   With more than 8 outcome lines the board refuses the record's close: merge them into the outcomes the persona sees first.
+   With more than 12 outcome lines the board refuses the record's close: merge them into the outcomes the persona sees first.
    Then set each `done_when` line's state from the verdict, with its `evidence` (what production
    showed). A line production did not show stays `todo` (or `doing`).
    **The fidelity check**: when any piece has `screens`, dispatch the Designer

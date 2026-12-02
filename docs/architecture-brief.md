@@ -8,7 +8,7 @@ Every repo under HarteBurn has a **brief**: its architecture pages and house rul
 |---|---|---|
 | `docs/architecture/*.md` | the architecture pages, the source of truth | people |
 | `docs/_house-rules.md` | the owner's settled rules, one line each, dated, marked ⛔ or ⭐ | people, on the owner's dated word |
-| `docs/architecture/BRIEF.md` | the compiled brief, up to 42,000 characters | **only** the compiler |
+| `docs/architecture/BRIEF.md` | the compiled brief, up to 48,000 characters | **only** the compiler |
 | `docs/architecture/BRIEF-coverage.md` | the map: every rule line in the sources, and where it went | the compiler, then the stamp |
 | `docs/architecture/BRIEF-questions.md` | twenty questions with an answer key, written from the pages | people; a key is corrected only against a newer dated decision, and logged |
 | `scripts/brief-stamp.mjs` | check, stamp, list rules | copied from this repo's `templates/` |
@@ -48,7 +48,7 @@ The sources hold more rule lines than any summary repeats verbatim, so every one
 - **a source changed** since the brief was compiled (each source has its own sha256 in the map; a `last_verified:` date bump doesn't count)
 - **a rule line is unmapped**, meaning new or edited
 - a map entry points at an anchor the brief lacks, or is dropped without a reason
-- the brief is over 42,000 characters (within it, the split always fits the hook's five parts)
+- the brief is over 48,000 characters (within it, the split always fits the hook's five parts)
 
 **To fix:**
 

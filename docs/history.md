@@ -71,7 +71,7 @@ files every run loads stay short (rc-steward, jg 2026-10-28). Grouped by the fil
 ## agents/brief-compiler.md
 
 - **The compiler never drops a rule**: its output is an artifact that every session and every agent in the repo receives at start, so a dropped rule there means every agent works without it.
-- **Hard limit 29,000 characters** (jg, 2026-10-19): raised from 19,400 in two parts. **38,000 in four parts** (2026-10-30), for connector-cloud's brief; 39,000 was asked, but four parts hold 38,744. **42,000 in five parts** (jg, 2026-11-06): connector-cloud's brief stood at 37,998 of 38,000 after a wording-only recompile, so its next rule could not fit; five parts hold 48,430. The compiler's "aim to stay under 27,000" went with it: a brief already past it could get back under only by dropping rules, which the line before forbids.
+- **Hard limit 29,000 characters** (jg, 2026-10-19): raised from 19,400 in two parts. **38,000 in four parts** (2026-10-30), for connector-cloud's brief; 39,000 was asked, but four parts hold 38,744. **42,000 in five parts** (jg, 2026-11-06): connector-cloud's brief stood at 37,998 of 38,000 after a wording-only recompile, so its next rule could not fit; five parts hold 48,430. **48,000** (staff, 2026-11-21): connector-cloud's brief passed 43,000 with the Admin layout's rule; still five parts, 430 to spare. The compiler's "aim to stay under 27,000" went with it: a brief already past it could get back under only by dropping rules, which the line before forbids.
 - **Size is not a cost to minimise; never drop a real rule for space** (jg, 2026-10-14).
 
 ## skills/prove/SKILL.md
@@ -94,7 +94,7 @@ files every run loads stay short (rc-steward, jg 2026-10-28). Grouped by the fil
 ## skills/done/SKILL.md
 
 - **CI for the released commit is read at release, never first found at /done** (retro 2026-10-25, jg ratified): CI's docker job was red at every v0.60.x release and reached jg only when /done blocked.
-- **More than 8 outcome lines: the board refuses the close** (retro 2026-10-25).
+- **More than 8 outcome lines: the board refuses the close** (retro 2026-10-25); 12 from jg 2026-11-29 ("8 is arbitrary").
 - **The fidelity check at Done** (jg 2026-10-27).
 
 ## skills/prd-panel/SKILL.md
@@ -102,6 +102,7 @@ files every run loads stay short (rc-steward, jg 2026-10-28). Grouped by the fil
 - **The panel runs on Fable** (jg 2026-10-17): adversarial PRD review is Fable's job; the roles' own `model: opus` serves their everyday work.
 - **The Designer sits on the panel when the PRD changes anything a person sees** (jg 2026-10-27).
 - The dated-decision example read "Approved by jg 2026-10-13: ..."; it now names the owner, not jg.
+- **A design goes to /frame or the panel before any question about it reaches the owner or a client** (owner ratified 2026-11-29): connector-cloud's customer A solution design (2026-11-28) went to the owner with questions and no role had read it. Built as the hook's `design` / `design-ask` modes: the question box is refused until Product, the Architect or the Lead ran after the write.
 
 ## bookends.md
 

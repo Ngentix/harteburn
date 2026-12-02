@@ -348,6 +348,17 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   };
 }
 
+// Whether `record` differs from the last accepted one (board.ok.json), `updated_at` aside. No file, or
+// one that does not parse, counts as changed.
+export function changedSinceAccepted(record, okFile) {
+  const strip = (r) => JSON.stringify({ ...r, updated_at: undefined });
+  try {
+    return strip(JSON.parse(readFileSync(okFile, "utf8"))) !== strip(record);
+  } catch {
+    return true;
+  }
+}
+
 // Compare paths: splitting argv[1] on "/" fails on Windows backslash paths, so the script
 // silently wrote nothing there (#1).
 // Started by its own path? Real paths on both sides: Node reports this module's real path, while
@@ -388,6 +399,10 @@ if (process.argv[1] && startedDirectly()) {
         const file = logPath(root, raw); // the record's id, else its title: what assignIds will save as its id
         const ledger = readLog(join(file, "..", "ledger.jsonl"));
         const { record, warnings, log, notes, security, signoff } = settle(raw, file, new Date(), { persist: save, ledger, root, home: homeFlag() });
+        // The page's "Updated N min ago" reads `updated_at`, which nothing set: an accepted record that
+        // differs from the last accepted one is stamped now (ngentix-ledger 2026-11-23: a current board
+        // showed "No update for 3,800 min").
+        if (!warnings.length && changedSinceAccepted(record, join(boardDir(root), "board.ok.json"))) record.updated_at = new Date().toISOString();
         save(record);
         md = boardMarkdown(record, Date.now(), { warnings, notes, security, signoff, log: { ...log, path: relative(root, file) || file } });
         problems = warnings;
@@ -398,6 +413,10 @@ if (process.argv[1] && startedDirectly()) {
     md = `# HarteBurn board\n\n⛔ **The board refuses this record: 1 problem. Put it right first.**\n- ${problems[0]}\n`;
   }
   writeFileSync(join(boardDir(root), "board.md"), md);
+  // The live page is fed board.ok.json only: written when the board accepts the record, left at the last
+  // accepted one when it refuses (retro 2026-11-19, jg ratified Change 2: a parallel publish of a refused
+  // board.json reached the owner's page twice).
+  if (!problems.length && existsSync(src)) writeFileSync(join(boardDir(root), "board.ok.json"), readFileSync(src, "utf8"));
   if (problems.length) {
     process.stderr.write(`⛔ The board refuses .harteburn/board.json (${problems.length} problem${problems.length > 1 ? "s" : ""}):\n${problems.map((p) => `- ${p}\n`).join("")}`);
     process.exitCode = 1;

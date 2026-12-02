@@ -4,7 +4,8 @@
 // on D3 and D4 only because the Lead's evidence never showed them; a second gather and run followed).
 //
 //   node done-evidence.mjs init  <board.json> <evidence.md>   writes the skeleton (refuses to overwrite)
-//   node done-evidence.mjs check <board.json> <evidence.md>   exit 1 naming each line with no evidence
+//   node done-evidence.mjs check <board.json> <evidence.md>   exit 1 naming each line with no evidence,
+//                                                              or each "a / b = X %" not exact to one decimal
 //
 // A section is "## D<n> · <the line's text>". It is empty while it holds only the placeholder or
 // whitespace. Lines of kind "gate" are listed too; only outcome lines (the default) are required.
@@ -32,6 +33,23 @@ export function missing(rec, md) {
     const body = (sections.get(i + 1) ?? "").replace(PLACEHOLDER, "").trim();
     return body ? [] : [`D${i + 1}`];
   });
+}
+
+/** Ratios written "a / b = X %" whose X is not 100·a/b to one decimal (retro 2026-11-19, jg ratified
+ * Change 1: 35 / 37 was written "95 %" against a ≥ 95 % bar and read as met). An exact whole
+ * percent may drop the decimal. Each as "<as written> (exact <x> %)". */
+export function rounded(md) {
+  const num = (s) => Number(s.replace(/,/g, ""));
+  const out = [];
+  for (const m of md.matchAll(/(\d[\d,]*)\s*\/\s*(\d[\d,]*)\s*=\s*(\d+(?:\.\d+)?)\s*%/g)) {
+    const [a, b, x] = [num(m[1]), num(m[2]), Number(m[3])];
+    if (!b) continue;
+    const exact = Math.round((1000 * a) / b) / 10;
+    const whole = Number.isInteger((100 * a) / b);
+    if (x === exact || (whole && x === (100 * a) / b)) continue;
+    out.push(`${m[0]} (exact ${exact.toFixed(1)} %)`);
+  }
+  return out;
 }
 
 // Started by its own path? Real paths on both sides (tests/main-guard).
@@ -62,9 +80,15 @@ if (process.argv[1] && startedDirectly()) {
       console.error(`refused: ${evPath} does not exist; run init first`);
       process.exit(1);
     }
-    const gaps = missing(rec, readFileSync(evPath, "utf8"));
+    const md = readFileSync(evPath, "utf8");
+    const gaps = missing(rec, md);
     if (gaps.length) {
       console.error(`refused: no evidence for ${gaps.join(", ")}. Read each in production before dispatching the Done review.`);
+      process.exit(1);
+    }
+    const off = rounded(md);
+    if (off.length) {
+      console.error(`refused: a ratio is rounded; write it to one decimal (a near-miss must not read as met):\n${off.map((o) => `- ${o}`).join("\n")}`);
       process.exit(1);
     }
     console.log(`evidence: every Done line has a section`);

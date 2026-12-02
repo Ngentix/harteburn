@@ -84,8 +84,9 @@ export const KEYS = {
 export const RULES_FROM = "2026-10-22";
 export const MAX_OPEN_ROWS = 12;
 /** Done is outcomes the persona sees, never the build's fixes (retro 2026-10-23, jg ratified: KIT-001's
- * Done grew to 24 lines, 11 of them fixed bugs, "virtually useless"). */
-export const MAX_DONE_LINES = 8;
+ * Done grew to 24 lines, 11 of them fixed bugs, "virtually useless"). 8 became 12 (jg 2026-11-29: "8 is
+ * arbitrary"; customer B's value report was a 9th outcome the client sees), as the open-row cap. */
+export const MAX_DONE_LINES = 12;
 export const READ_BY = ["claude", "owner"];
 /** Records opened from this date are also held to the 2026-10-23 retro's Done rules. */
 export const DONE_RULES_FROM = "2026-10-24";
@@ -101,8 +102,9 @@ export const DESIGN_RULES_FROM = "2026-10-28";
 /** Records opened from this date: a Done line's `earliest` says what the proof waits for (`waits_for`);
  * a line whose proof exists at release has no `earliest` (jg 2026-10-27). */
 export const WAITS_RULES_FROM = "2026-10-28";
-/** Records opened from this date: an open beat past 2× its timebox stops for a dated replan, as a piece
- * does (retro 2026-10-28, jg ratified Change 1: beats ran past 2× with no replan in 5 retros). */
+/** Records opened from this date: a beat's replan is dated and carries a timebox (retro 2026-10-28, jg
+ * ratified Change 1: beats ran past 2× with no replan in 5 retros). Its 2× stop was made informational
+ * by jg 2026-11-16: the beat table shows "⚠ over 2×", never a refusal. */
 export const BEAT_RULES_FROM = "2026-10-29";
 /** Records opened from this date (retro 2026-10-28, connector-cloud FEA-CC-456, jg ratified Changes 2
  * and 3): a regression of our own diff is never deferred, nor put on the triage list; a new provider
@@ -172,8 +174,6 @@ const textOf = (y) => (typeof y === "string" ? y : y?.text || "");
 /** A beat's timebox now: its latest dated replan's, else its own, else the beat's default. */
 export const currentTimebox = (b) => [...(b?.replans || [])].reverse().find((r) => DATED.test(String(r?.at || "")) && r?.timebox > 0)?.timebox
   ?? b?.timebox ?? BEATS.find(([k]) => k === b?.key)?.[2];
-/** A piece's price now: its latest replan's, else the price Slices gave it. */
-export const currentPrice = (p) => [...(p?.replans || [])].reverse().find((r) => r?.price > 0)?.price ?? p?.price;
 const PROVEN = new RegExp(`^(${PROVEN_WHERE.join("|")})\\s*:\\s*\\S`, "i");
 
 /**
@@ -289,26 +289,15 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [] 
       out.push(`${at} is done but never started on the board: mark it "doing" when it starts, so its minutes are measured against its price`);
     }
     if (typeof n === "number" && p.n > n && !DATED.test(String(p.go || ""))) out.push(`${at} was added after Slices without the owner's dated go ("go": "<who> <YYYY-MM-DD>"); an added piece takes the next number (N+1), pieces 1..N keep theirs`);
-    const used = beatMinutes(p, now);
-    // Each 2× stops it (retro 2026-10-25, jg ratified Change 1): one dated "continue" (`owner_call`)
-    // carries a piece to 4× its timebox at most; past that, or past 2× a replan's price, only a new
-    // dated replan does. KIT-001's piece 12 ran 2,208 of 240 min on one "continue".
-    const replanned = (p.replans || []).some((r) => r?.price > 0);
-    const budget = replanned ? currentPrice(p) : p.timebox;
-    const continued = !replanned && DATED.test(String(p.owner_call || "")) && used <= 4 * p.timebox;
-    if (OPEN.includes(p.state) && budget > 0 && used > 2 * budget && !continued) {
-      out.push(replanned
-        ? `${at} is past 2× its replanned price (${used} of ${budget} min): replan again — a dated replan with a new price, the rest moved to a new piece (split), or dropped (cut)`
-        : `${at} is past 2× its timebox (${used} of ${p.timebox} min): it stops for the owner's call — "owner_call": "<who> <YYYY-MM-DD>: <the call>" once (to 4× at most), then a dated replan with a new price ("replans"), a split, or a cut`);
-    }
+    // A timebox overrun informs, never blocks (jg 2026-11-16: "that rule should be informational,
+    // not blocking"; customer B piece 3 was refused at 851 of 210 min mid-release). The board line
+    // shows "over" / "⚠ over 2×"; replans and owner calls stay on the record as history.
   });
   if (String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10) >= BEAT_RULES_FROM) {
     for (const b of rec.beats || []) {
       const at = `Beat "${BEATS.find(([k]) => k === b.key)?.[1] || b.key}"`;
       for (const r of b.replans || []) if (!DATED.test(String(r?.at || "")) || !(r?.timebox > 0)) out.push(`${at} has a replan without a dated call and a timebox ({"at": "<who> <YYYY-MM-DD>", "timebox": <min>, "why": …})`);
-      const box = currentTimebox(b);
-      const used = beatMinutes(b, now);
-      if (b.state === "here" && box > 0 && used > 2 * box) out.push(`${at} is past 2× its timebox (${used} of ${box} min): it stops for a replan — add to the beat's "replans" {"at": "<who> <YYYY-MM-DD>", "timebox": <new min>, "why": "<what took longer>"}, or finish the beat`);
+      // Past 2× its timebox a beat is shown "⚠ over 2×", never refused (jg 2026-11-16).
     }
   }
   if (String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10) >= DESIGN_RULES_FROM) {

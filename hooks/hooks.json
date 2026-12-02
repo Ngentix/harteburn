@@ -54,6 +54,12 @@
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" steward gate", "timeout": 130 }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" design-ask", "timeout": 10 }
+        ]
       }
     ],
     "PostToolUse": [
@@ -68,6 +74,12 @@
         "matcher": "Edit|Write|NotebookEdit|Bash",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" touch", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" design", "timeout": 10 }
         ]
       },
       {

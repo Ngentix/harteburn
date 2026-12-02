@@ -18,6 +18,9 @@
 //   steward gate    PreToolUse(Bash) -> before a command running verify.sh, the same, waited for (120 s)
 //   push, prepush-install  the push gate's modes, removed in 0.27.0 (jg 2026-11-05): no-ops, for a
 //                   session whose hooks.json was read before
+//   design          PostToolUse(Edit|Write|NotebookEdit) -> a design or PRD written: a `design` row + the rule
+//   design-ask      PreToolUse(AskUserQuestion) -> refused while this session's design has no reviewer run
+//                   after it (jg ratified 2026-11-29)
 //   prepush-remove  SessionStart -> takes out the old pre-push shim, its pointer and the held-repos line
 //   pre-push <hook> <remote> <url>  run by an old shim, inside git (0.27.x): no check; the repo's own
 //                   pre-push.local, whose exit is the push's
@@ -472,7 +475,7 @@ export function inIde(env = process.env) {
 export function boardLine(root, ide = inIde()) {
   const f = root ? join(boardDir(root), "board.url") : "";
   const url = f && existsSync(f) ? readFileSync(f, "utf8").trim() : "";
-  const update = `UPDATE (every beat change, dispatch/return, gate, scope change; never >10 min): edit ONLY the changed lines of .harteburn/board.json (Edit; whole only at /frame; done_when = the Done checklist), run \`node "${join(PLUGIN_ROOT, "scripts", "board-md.mjs")}" <repo root>\` (moves done items to the log), then ArtifactData set objectives/<id> file_path to that file.`;
+  const update = `UPDATE (every beat change, dispatch/return, gate, scope change; never >10 min): edit ONLY the changed lines of .harteburn/board.json (Edit; whole only at /frame; done_when = the Done checklist), run \`node "${join(PLUGIN_ROOT, "scripts", "board-md.mjs")}" <repo root>\` (moves done items to the log), then ArtifactData set objectives/<id> file_path .harteburn/board.ok.json.`;
   if (!url) {
     return `BOARD: none for this repo yet; /frame creates it (page, .harteburn/board.url, IDE preview). ${update}`;
   }
@@ -707,6 +710,71 @@ function touch(input, cwd) {
     mkdirSync(dirname(ledger), { recursive: true });
     appendFileSync(ledger, JSON.stringify({ event: "touch", root, board, at: new Date().toISOString() }) + "\n");
   } catch {}
+}
+
+// ── A design is read by the roles before the owner or a client is asked about it (jg ratified 2026-11-29) ──
+// Customer A's 2026-11-28 solution design went to the owner with questions and no role had read it. Writing a
+// design records an `event: "design"` row and says the rule; the session's next AskUserQuestion is refused
+// until Product, the Architect or the Architecture Lead ran after that write (a run recorded by hand with
+// `ledger-stop --manual` counts). A question typed in chat cannot be refused: the reminder at the write is
+// its guard.
+
+/** A design, PRD, spec or acceptance walkthrough the session wrote: a .md or .html whose name has one of
+ *  those words; never the roles' own notes (.harteburn/designs, docs/reviews), a retro, a design system,
+ *  or a standards page (a name starting "_"). A design whose name has none of them is not caught. */
+export function isDesignPath(p) {
+  const s = String(p || "").replace(/\\/g, "/");
+  if (!/\.(md|html)$/i.test(s) || /(^|\/)(\.harteburn\/designs|docs\/reviews|retros)\//.test(s)) return false;
+  const base = s.slice(s.lastIndexOf("/") + 1).replace(/\.(md|html)$/i, "");
+  if (base.startsWith("_") || /design[-_ ]system/i.test(s)) return false;
+  return /(^|[-_. ])(design|prd|spec|acceptance)([-_. ]|$)/i.test(base) || /(^|\/)design\//i.test(s);
+}
+
+const REVIEWERS = ["product", "architect", "architecture-lead"];
+
+/** This session's design that no reviewer has run after since its FIRST write here (same session, or
+ *  recorded by hand), or null. A dispatch row counts, never a stop row (a run started before the write
+ *  that ends after it did not read it). Later edits of a reviewed design (pasting the panel's table,
+ *  applying its findings) owe nothing more (Prover, 2026-11-29: the panel's own step 7 re-locked it). */
+export function unreviewedDesign(rows, session) {
+  if (!session) return null;
+  const first = new Map();
+  for (const r of rows) if (r?.event === "design" && r.session === session && !first.has(r.path)) first.set(r.path, r);
+  const owed = [...first.values()].filter((d) => !rows.some((r) => !r?.event && (r.session === session || r.manual) && String(r.ts) > String(d.ts) && REVIEWERS.some((x) => isRole(r.role, x))));
+  return owed.length ? owed[owed.length - 1] : null;
+}
+
+function readLedger(tree) {
+  try {
+    let gitDir = git(tree, ["rev-parse", "--git-common-dir"]);
+    if (!gitDir) return [];
+    if (!isAbsolute(gitDir)) gitDir = join(tree, gitDir);
+    const f = join(stateDir(gitDir), "ledger.jsonl");
+    if (!existsSync(f)) return [];
+    return readFileSync(f, "utf8").split("\n").flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } });
+  } catch {
+    return [];
+  }
+}
+
+const DESIGN_RULE = "a design goes to /frame or /prd-panel before any question about it to the owner or a client (jg ratified 2026-11-29)";
+
+function designWrite(input, cwd) {
+  const p = touchedPath(input);
+  // A role's own write (a subagent's tool call carries the parent's session_id and its own agent_id)
+  // is the review's output, never a new design owed to the panel (Prover, 2026-11-29).
+  if (input?.tool_name === "Bash" || input?.agent_id || !isDesignPath(p)) return;
+  const own = sessionTree(input, cwd);
+  if (!own || !appendLedger(own, { event: "design", ts: new Date().toISOString(), session: input.session_id || "", path: p, ...boardId(own) })) return;
+  emit("PostToolUse", `HarteBurn: ${p} is a design: ${DESIGN_RULE}. Your next AskUserQuestion is refused until Product, the Architect or the Architecture Lead has read it.`);
+}
+
+function designAsk(input, cwd) {
+  const own = sessionTree(input, cwd);
+  const owed = own && unreviewedDesign(readLedger(own), input.session_id || "");
+  if (!owed) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: `HarteBurn: this session wrote ${owed.path} and no Product, Architect or Architecture Lead run has read it since: ${DESIGN_RULE}. Run /prd-panel (or /frame) first. Only if the owner says a role already read it by hand, record that run with \`node "${join(HERE, "harteburn-hook.mjs")}" ledger-stop --manual harteburn:architect "<what was read>" 0 0\`.` } }));
 }
 
 // ── lag: another repo's clone may be behind its remote (jg 2026-11-12) ──
@@ -1024,6 +1092,14 @@ function main(mode) {
       return;
     case "lag":
       try { lag(input, cwd); } catch {}
+      return;
+    case "design":
+      // PostToolUse(Edit|Write|NotebookEdit): a design written (jg ratified 2026-11-29).
+      try { designWrite(input, cwd); } catch {}
+      return;
+    case "design-ask":
+      // PreToolUse(AskUserQuestion): refused while this session's design has no reviewer run after it.
+      try { designAsk(input, cwd); } catch {}
       return;
     case "unlock":
       // PostToolUse(AskUserQuestion): the owner's Unlock question (PRD-RC-SECURITY-11).

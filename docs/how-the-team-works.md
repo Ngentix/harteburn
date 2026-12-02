@@ -54,8 +54,8 @@ the most (measured: late calls ~10× early ones).
 **Flow:**
 - At every checkpoint the Tech Lead answers: on the objective? what waits on what? can something
   ship now?
-- Past 2× a timebox, a one-line replan goes to the owner; a piece past 2× stops for the owner's
-  cut-or-continue.
+- Past 2× a timebox, a one-line replan goes to the owner. The board shows the overrun ("over",
+  "⚠ over 2×") and never refuses a record for it (jg 2026-11-16: informational, not blocking).
 - The board refuses a record it cannot show truly (0.15.0): `board-md.mjs` exits 1 and the reminder
   says so each prompt, until it is put right.
 

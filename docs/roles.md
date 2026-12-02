@@ -186,7 +186,7 @@ Every refusal names this page.
 
 **Reads:** the repo's architecture pages and house rules.
 
-**Writes:** `docs/architecture/BRIEF.md` (up to 42,000 characters, every rule a standalone sentence) and `docs/architecture/BRIEF-coverage.md`, which accounts for every rule line in the sources.
+**Writes:** `docs/architecture/BRIEF.md` (up to 48,000 characters, every rule a standalone sentence) and `docs/architecture/BRIEF-coverage.md`, which accounts for every rule line in the sources.
 
 **Never:** drops a real rule for space, edits a source page, or commits.
 
