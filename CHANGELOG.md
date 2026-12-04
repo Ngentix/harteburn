@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.7 — 2026-12-03
+
+**A risk you accepted on a piece whose branch was squash-merged now counts, instead of asking for a verdict that can never hold.**
+
+**An accepted risk on a squash-merged piece clears the piece.** When a Done piece's commits were squash-merged, its range ends on a commit that is no longer on the history you have checked out. A Security verdict on exactly that range now counts. A holds there passes, and a "does not hold" you accepted shows as your accepted risk. Before, the board kept asking for one more Security run. That run judged the old code again and refused again, so you were asked to accept the same finding over and over. A verdict on any other commit that is not on the history you have checked out still covers nothing.
+
 ## 0.28.6 — 2026-12-03
 
 **A Done piece keeps its Security pass after a history rewrite, no board file is read or written through a link, and a build trim says why it freed nothing and never runs a repo's own cargo.**

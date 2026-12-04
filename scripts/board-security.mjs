@@ -1144,7 +1144,10 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         exactStart(root, x.base) && exactCommit(root, x.head) &&
         // The base is exactly the piece's start: the only base the refusal names, and the only one the
         // lost-run check hashes, so no verdict counts that could vanish unseen (Security, round 10).
-        exactStart(root, x.base) === start && isAncestor(root, x.head, "HEAD") && covers(x.head) && sameLocal(x));
+        // On HEAD's history, or exactly the frozen end the board's own refusal prints: a squash merge leaves
+        // that end off HEAD, and the canonical run on it must still count, or the piece loops on accepts and
+        // re-runs it can never close (hb-seats-1 piece 2, 2026-12-03). Any other off-HEAD head covers nothing.
+        exactStart(root, x.base) === start && (isAncestor(root, x.head, "HEAD") || (end && x.head === end)) && covers(x.head) && sameLocal(x));
       const finding = (x) => x.first.replace(/^does not hold\b\s*[:.,—-]*\s*/i, "").trim();
       const accepted = (x) => {
         const f = finding(x);
