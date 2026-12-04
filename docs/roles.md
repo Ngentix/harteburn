@@ -158,12 +158,12 @@ On a Team license, each person has one seat. Cloud, Enterprise and no license ha
 
 | Seat | What they can do |
 |---|---|
-| Product owner | Type `go piece n:` for a Done-line change or a scope change. Add a member and remove one. |
+| Product owner | Type `go piece n:` for a Done-line change or a scope change. Add or remove a builder or a reader. |
 | Architecture owner | Type `go piece n:` when `docs/architecture/` changed. |
 | Security owner | Accept a risk: click **Accept** on the question the board's refusal prints (an `accept piece <n>:` line typed before 2026-11-07 still counts). No other seat's accept counts. Click Unlock on a Security review the builder stopped; no other seat's click counts. |
 | Builder | Sign off its own piece. The board shows "signed off by its builder". That line does not clear the other seats. |
 | Reader | Read the board. A write is refused. |
-| Admin | Add a member and remove one, the same as the product owner. |
+| Admin | Add or remove a builder or a reader, the same as the product owner. |
 
 The board's refusals, word for word:
 - "Piece n: a Done-line change needs the product owner to type "go piece n:" (docs/roles.md#team-seats)"
@@ -172,9 +172,9 @@ The board's refusals, word for word:
 - "Piece n: a risk accept needs the security owner (docs/roles.md#team-seats)"
 - "Piece n: an unlock needs the security owner (docs/roles.md#team-seats)"
 
-The org on a new member is the caller's. Naming another org is refused. Members are added with `POST /v1/team/members` (body `{"person": "<email>", "role": "<seat>"}`; the reply carries their seat key) and removed with `DELETE /v1/team/members` (body `{"person": "<email>"}`), by the product owner or admin. A removed member cannot write, including while offline grace would still pass. One key may be used on 3 devices within 60 minutes. The owner confirmed that limit on 2026-10-30. A fourth device is refused: "this key is on too many devices (docs/roles.md#team-seats)". A request that names no device is refused: "update HarteBurn: this version sends no device id (docs/roles.md#team-seats)".
+The org on a new member is the caller's. Naming another org is refused. Members are added with `POST /v1/team/members` (body `{"person": "<email>", "role": "<seat>"}`; the reply carries their seat key) and removed with `DELETE /v1/team/members` (body `{"person": "<email>"}`). The product owner or admin seat adds and removes a builder or a reader; any other seat that tries is refused and logged. An admin, product owner, architecture owner or security owner is added or removed only with the owner key; a seat that tries is refused and logged: "only the owner key adds or removes an admin, product, architecture or security owner (docs/roles.md#team-seats)". Every add and removal is logged. A removed member cannot write, including while offline grace would still pass. One key may be used on 3 devices within 60 minutes. The owner confirmed that limit on 2026-10-30. A fourth device is refused: "this key is on too many devices (docs/roles.md#team-seats)". A request that names no device is refused: "update HarteBurn: this version sends no device id (docs/roles.md#team-seats)".
 
-**Keys.** Every purchase gives two. The **seat key** is what every developer logs in with (`login.mjs --key`); a member's seat key is their own. The **owner key** stays with whoever runs the account and is refused at login ("that is the owner key: log in with the seat key"). It rotates a leaked seat key (`POST /v1/license/rotate`; on a Team with members the body names the person, `{"person": "<email>"}`), rotates itself (the same call with body `{"key": "owner"}`; the old owner key stops at once), and changes org rules (`PUT /v1/org-rules`).
+**Keys.** Every purchase gives two. The **seat key** is what every developer logs in with (`login.mjs --key`); a member's seat key is their own. The **owner key** stays with whoever runs the account and is refused at login ("that is the owner key: log in with the seat key"). It rotates a leaked seat key (`POST /v1/license/rotate`; on a Team with members the body names the person, `{"person": "<email>"}`), rotates itself (the same call with body `{"key": "owner"}`; the old owner key stops at once), adds and removes any seat, and changes org rules (`PUT /v1/org-rules`).
 
 A seat counts only when the key built into HarteBurn verifies it. A key or license folder named in the environment is never used.
 

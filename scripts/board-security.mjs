@@ -1270,10 +1270,17 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       if (refusal) {
         delete st.security;
         const f = finding(refusal);
-        const fix = `Fix it, commit, then dispatch harteburn:security with exactly the prompt \`node <plugin>/scripts/board-security.mjs --prompt ${start.slice(0, 12)} ${end ? end.slice(0, 12) : "HEAD"} ${rec.id} ${p.n}\` prints (it names the open refusals)`;
+        // A frozen piece (its range ends where a later piece starts) is judged on its own range only
+        // (round 8), and a refusal clears only on a real change inside that range (round 20): no commit
+        // can clear it, so the board never tells the builder to fix and re-run (Architect, hb-seats-1
+        // piece 2, 2026-12-04). A later fix belongs to the piece at the tip.
+        const fix = end
+          ? `Piece ${p.n}'s range ended at ${end.slice(0, 12)}, where piece ${next} starts, so no commit clears this: a later fix belongs to the piece now at the tip, and its Security review counts there, not here`
+          : `Fix it, commit, then dispatch harteburn:security with exactly the prompt \`node <plugin>/scripts/board-security.mjs --prompt ${start.slice(0, 12)} HEAD ${rec.id} ${p.n}\` prints (it names the open refusals)`;
         // The owner accepts by a click, never a typed line (PRD-RC-SECURITY-14); a verdict that names
-        // no finding can only be fixed. Every text of the question is the board's.
-        const ask = !f ? "." : `; or ask the owner this question (AskUserQuestion), with no other text:\nquestion: ${acceptQuestion(p.n, rec.id, f)}\nheader: ${ACCEPT_HEADER}\noptions: ${ACCEPT_OPTIONS.join(" / ")}\ndescriptions: ${ACCEPT_DESCRIPTIONS.map((d) => `"${d}"`).join(" / ")}${acceptNotes(root, rec.id, ledger, p.n, f, refusal, env)}`;
+        // no finding cannot be accepted: at the tip it can only be fixed, and on a frozen piece only a
+        // re-open (which widens its range) gives it a way out. Every text of the question is the board's.
+        const ask = !f ? (end ? `; this verdict names no finding, so the owner cannot accept it either: only re-opening piece ${p.n} (a scope change, priced by Product) gives it a way out.` : ".") : `; ${end ? "" : "or "}ask the owner this question (AskUserQuestion), with no other text:\nquestion: ${acceptQuestion(p.n, rec.id, f)}\nheader: ${ACCEPT_HEADER}\noptions: ${ACCEPT_OPTIONS.join(" / ")}\ndescriptions: ${ACCEPT_DESCRIPTIONS.map((d) => `"${d}"`).join(" / ")}${acceptNotes(root, rec.id, ledger, p.n, f, refusal, env)}`;
         res.problems.push(`${at}'s Security verdict is "does not hold":\n${f || refusal.first}\n${fix}${ask}`);
         continue;
       }

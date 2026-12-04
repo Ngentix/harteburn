@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.8 — 2026-12-04
+
+**A "does not hold" on a Done piece that a later piece follows now asks only whether you accept the risk, and on a Team only the owner key adds or removes a seat that signs off.**
+
+**A "does not hold" on an earlier Done piece no longer asks for a fix that cannot clear it.** Once a later piece has started, a Done piece is judged on its own commits only, so no new commit can clear a "does not hold" on it. The board still told the builder to fix it, commit and run Security again, and the same refusal came back every time. Now the refusal says the piece's range ended where the next piece starts, that a fix belongs to the piece you are building now, and asks you only the Accept question. When the verdict names no finding there is nothing to accept: the refusal says that only re-opening the piece, a scope change, clears it. A "does not hold" on the piece you are building now reads as before.
+
+**On a Team, only the owner key adds or removes an admin, product owner, architecture owner or security owner.** Before, a product owner or admin seat could add a security owner and so take a sign-off that is not theirs. Now those two seats add and remove only builders and readers. When they try to add or remove any other seat they are refused with "only the owner key adds or removes an admin, product, architecture or security owner". To add or remove one of those seats, call `POST /v1/team/members` or `DELETE /v1/team/members` with the owner key. Every refused try from a Team seat is logged, and every add now shows in the audit log as "added <person> as <seat>". This change is in the hosted license service and starts when the service is deployed. Cloud, and a machine with no license, are unchanged.
+
 ## 0.28.7 — 2026-12-03
 
 **A risk you accepted on a piece whose branch was squash-merged now counts, instead of asking for a verdict that can never hold.**
