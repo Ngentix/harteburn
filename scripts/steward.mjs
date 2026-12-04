@@ -37,12 +37,14 @@ const tryGit = (cwd, ...a) => { try { return git(cwd, ...a); } catch { return nu
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 /** Size on disk of a path, never following a link; for a directory, its total, file count, a sample and
- * its newest file's time (a folder is past only when everything in it is). */
+ * its newest file's time (a folder is past only when everything in it is). A folder it cannot read is
+ * counted in `unreadable`, never thrown (Prover 2026-12-02: one locked folder crashed the steward). */
 function measure(p) {
-  let bytes = 0, files = 0, newest = 0;
+  let bytes = 0, files = 0, newest = 0, unreadable = 0;
   const sample = [];
   const walk = (q, top) => {
-    const s = lstatSync(q);
+    let s;
+    try { s = lstatSync(q); } catch { unreadable++; return; }
     bytes += s.blocks * 512;
     if (!s.isDirectory()) {
       files++;
@@ -50,10 +52,12 @@ function measure(p) {
       if (sample.length < 3 && !top) sample.push(q.slice(p.length + 1));
       return;
     }
-    for (const n of readdirSync(q).sort()) walk(join(q, n), false);
+    let names;
+    try { names = readdirSync(q).sort(); } catch { unreadable++; return; }
+    for (const n of names) walk(join(q, n), false);
   };
   walk(p, true);
-  return { bytes, files, sample, newest };
+  return { bytes, files, sample, newest, unreadable };
 }
 
 /** Each worktree but the main one (`all`: the main one first too): its real path, whether detached. */
@@ -89,11 +93,64 @@ function oldestOpen(common) {
 // ── The build-output trim (rc-disk piece 5): under SWEEP_BELOW_GB free, a Rust repo with no
 // scripts/disk-sweep.sh of its own is asked about its target/; a yes runs `cargo sweep --maxsize`, which
 // removes the oldest build pieces only (never cargo clean, never rm). Assumes no tool is installed.
+// The cap is the smaller of TRIM_CAP_GB and half of target's size now: a fixed cap above target's size
+// freed nothing (seen 2026-12-02: target/ 5.5 GB, cap 20 GB, a yes removed 0 B).
 export const SWEEP_BELOW_GB = 40;
 export const TRIM_CAP_GB = 20;
+const belowGb = () => { const b = envNum("SWEEP_BELOW_GB"); return Number.isFinite(b) ? b : SWEEP_BELOW_GB; };
+/** Why a build answer freed nothing when no trim was proposed. */
+const noTrimWhy = (root) => {
+  const b = buildState(root);
+  if (b.why) return b.why;
+  return b.installed === false
+    ? "cargo-sweep is not installed; to let it: cargo install cargo-sweep"
+    : `no trim is due here: free space is not under ${belowGb()} GB, or there is no target/ to trim`;
+};
+/** One line of a child's output made safe to print: no control characters, at most 200 characters, keeping
+ * its end, where cargo-sweep puts the cause after a long path ("...target": Permission denied (os error 13)). */
+const oneLine = (t) => {
+  const l = String(t || "").replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+  return l.length <= 200 ? l : `${l.slice(0, 80)}…${l.slice(-119)}`;
+};
+/** cargo-sweep 0.8.0 reports a failed clean as an "[ERROR]" line on stdout and exits 0 (Prover, 2026-12-02). */
+const sweepErrorLine = (out) => String(out || "").split("\n").find((l) => l.startsWith("[ERROR]")) || "";
+/** cargo sweep's own first error line, else how it ended. */
+const sweepError = (e) => {
+  const line = oneLine(sweepErrorLine(e?.stdout) || String(e?.stderr || "").trim().split("\n")[0]);
+  if (line) return line;
+  if (e?.code === "ENOENT") return `${e.path || "the program"} not found`;
+  if (e?.signal) return `stopped by ${e.signal} (it has 10 minutes)`;
+  return `exit ${e?.status ?? "unknown"}`;
+};
 const freeGb = (root) => Math.round(freeBytes(root) / 1e8) / 10;
-const sweepInstalled = () => {
-  try { execFileSync("cargo", ["sweep", "--version"], { stdio: "ignore", timeout: 20000 }); return true; } catch { return false; }
+// F2 (Security; closed by the owner 2026-12-02). The repo never picks the cargo the steward runs:
+// - a repo's rust-toolchain.toml can point rustup's cargo proxy at the repo's own binary, so every cargo
+//   and cargo-sweep call carries RUSTUP_TOOLCHAIN (the owner's own, else rustup's default), which
+//   outranks any toolchain file;
+// - a repo's [alias] sweep in .cargo/config.toml shadows `cargo sweep`, so cargo-sweep runs by itself.
+// Both seen live 2026-12-02. With no rustup on PATH, cargo is no rustup proxy and reads no toolchain file.
+const NO_DEFAULT = "rustup has no default toolchain, so a repo's rust-toolchain.toml could pick the cargo that runs; set one with: rustup default stable";
+const BAD_PIN = "RUSTUP_TOOLCHAIN is set to something other than a toolchain name, so it could pick the cargo that runs";
+// A toolchain name, never a path (rustup also takes a folder there, which would pick the cargo).
+const TOOLCHAIN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** { env } for every cargo, cargo-sweep and rustup call, or { why } when none can be pinned. Its PATH keeps
+ * absolute entries only: a "." or empty entry finds programs in the repo, the children's cwd (Security F3). */
+const cargoEnv = () => {
+  const PATH = String(process.env.PATH || "").split(":").filter((d) => isAbsolute(d)).join(":");
+  const base = { ...process.env, PATH };
+  const own = process.env.RUSTUP_TOOLCHAIN;
+  if (own) return TOOLCHAIN.test(own) ? { env: base } : { why: BAD_PIN };
+  let out;
+  try {
+    out = execFileSync("rustup", ["default"], { cwd: homedir(), env: base, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000 });
+  } catch (e) {
+    return e?.code === "ENOENT" ? { env: base } : { why: NO_DEFAULT };
+  }
+  const tc = String(out).trim().split(/\s+/)[0] || "";
+  return TOOLCHAIN.test(tc) ? { env: { ...base, RUSTUP_TOOLCHAIN: tc } } : { why: NO_DEFAULT };
+};
+const sweepInstalled = (cenv) => {
+  try { execFileSync("cargo-sweep", ["sweep", "--version"], { cwd: homedir(), env: cenv, stdio: "ignore", timeout: 20000 }); return true; } catch { return false; }
 };
 /** Whether a trim is due here (`due`), and if so whether cargo-sweep can do it, the top and target's size. */
 function buildState(root, { touched = false } = {}) {
@@ -107,7 +164,18 @@ function buildState(root, { touched = false } = {}) {
   try { if (!lstatSync(target).isDirectory()) return none; } catch { return none; }
   const below = envNum("SWEEP_BELOW_GB");
   if (!(freeGb(root) < (Number.isFinite(below) ? below : SWEEP_BELOW_GB))) return none;
-  if (!sweepInstalled()) return { due: true, installed: false };
+  const c = cargoEnv();
+  if (c.why) return { due: false, why: c.why };
+  if (!sweepInstalled(c.env)) return { due: true, installed: false };
+  // cargo sweep trims where cargo builds (CARGO_TARGET_DIR, .cargo/config); the steward measures only
+  // <top>/target, so anywhere else is never trimmed (a trim there read as "nothing freed").
+  let built;
+  try {
+    built = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--offline"], { cwd: top, env: c.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000, maxBuffer: 64 << 20 })).target_directory;
+  } catch (e) {
+    return { due: false, why: `cargo metadata failed, so where cargo builds is unknown: ${sweepError(e)}` };
+  }
+  if (typeof built !== "string" || real(built) !== real(target)) return { due: false, why: `cargo builds this repo into ${oneLine(built)}, not ${target}; the steward trims only the latter` };
   return { due: true, installed: true, top, bytes: measure(target).bytes };
 }
 
@@ -138,6 +206,7 @@ export function proposals(root, { now = Date.now(), since = null, touched = fals
     if (s.mtimeMs >= cutoff) continue;
     const m = measure(p);
     if (kind === "dir" && m.newest >= cutoff) continue; // a worktree's edits are caught by unsaved()
+    if (m.unreadable) { listed.push({ name, kind, reason: `has ${m.unreadable} part${m.unreadable === 1 ? "" : "s"} the steward cannot read`, bytes: m.bytes }); continue; }
     if (kind === "worktree") {
       // In another repo no git status runs: a filter driver there would (security review of 0.22.6).
       const why = touched ? "other repo: not checked" : unsaved(p, wt.detached);
@@ -185,8 +254,9 @@ export function stamp(root, { withScript = false, freeBefore = null, trimmed = f
     const always = alwaysKinds(rc);
     const everywhere = kindsIn(everywhereFile());
     const ran = {};
+    const notes = [];
     for (const k of always) {
-      const bytes = removeKind(root, rc, k, { touched, since, now });
+      const bytes = removeKind(root, rc, k, { touched, since, now, notes: k === "build" ? notes : [] });
       if (bytes > 0) ran[k] = { bytes, where: everywhere.includes(k) ? "every repo" : "this repo" };
     }
     const { items, listed } = proposals(root, { now, since, touched });
@@ -209,6 +279,7 @@ export function stamp(root, { withScript = false, freeBefore = null, trimmed = f
     if (Object.keys(ran).length) result.always = ran;
     const b = buildState(root, { touched });
     if (b.due && !b.installed) result.trim_skipped = "cargo-sweep not installed";
+    if (notes.length) result.trim_note = notes.join("; ");
     mkdirSync(rc, { recursive: true });
     writeFileSync(join(rc, "steward.last"), JSON.stringify(result) + "\n");
     appendFileSync(join(rc, "steward.jsonl"), JSON.stringify(result) + "\n");
@@ -236,17 +307,27 @@ export const alwaysKinds = (rc) => [...new Set([...kindsIn(join(rc, "steward-alw
 
 /** Remove this kind's current proposals, read fresh now: a stale ask or a hand-edited file never names
  * what goes. A worktree goes through `git worktree remove` (which refuses unsaved work); a link never. */
-function removeKind(root, rc, kind, { touched = false, since = null, now = Date.now() } = {}) {
+function removeKind(root, rc, kind, { touched = false, since = null, now = Date.now(), notes = [] } = {}) {
   let freed = 0;
   for (const i of proposals(root, { touched, since, now }).items) {
     if (i.kind !== kind) continue;
     if (kind === "build") {
       const top = real(tryGit(root, "rev-parse", "--show-toplevel") || "");
-      const cap = envNum("TRIM_CAP_GB") || TRIM_CAP_GB;
+      const capGb = envNum("TRIM_CAP_GB") || TRIM_CAP_GB;
+      const half = Math.floor(i.bytes / 2);
+      const capped = capGb * 1e9 < half;
+      const c = cargoEnv();
+      if (c.why) { notes.push(c.why); continue; }
       try {
-        execFileSync("cargo", ["sweep", "--maxsize", `${cap}GB`, top], { cwd: top, stdio: "ignore", timeout: 600000 });
-        freed += Math.max(0, i.bytes - measure(join(top, "target")).bytes);
-      } catch {}
+        const out = execFileSync("cargo-sweep", ["sweep", "--maxsize", capped ? `${capGb}GB` : `${half}B`, top], { cwd: top, env: c.env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 600000, maxBuffer: 64 << 20 });
+        const f = Math.max(0, i.bytes - measure(join(top, "target")).bytes);
+        freed += f;
+        const err = oneLine(sweepErrorLine(out));
+        if (err) notes.push(`cargo sweep failed: ${err}`);
+        else if (!f) notes.push(`cargo sweep found nothing it may remove: it keeps the newest build whatever the cap (${human(capped ? capGb * 1e9 : half)})`);
+      } catch (e) {
+        notes.push(`cargo sweep failed: ${sweepError(e)}`);
+      }
       continue;
     }
     const p = join(rc, i.name);
@@ -300,9 +381,11 @@ export function answer(root, kind, reply, { everywhere = false } = {}) {
   } else if (["yes", "always-here", "always-everywhere"].includes(reply)) {
     if (reply === "always-here") writeKinds(here, [...kindsIn(here), kind]);
     if (reply === "always-everywhere") writeKinds(everywhereFile(), [...kindsIn(everywhereFile()), kind]);
-    freed = removeKind(root, rc, kind);
+    const notes = [];
+    freed = removeKind(root, rc, kind, { notes });
+    if (kind === "build" && !freed && !notes.length) notes.push(noTrimWhy(root));
     delete ask.declined[kind];
-    did = `removed ${human(freed)}${reply === "yes" ? "" : `, and always ${reply === "always-here" ? "here" : "in every repo"} from now`}`;
+    did = `removed ${human(freed)}${notes.length ? ` (${notes.join("; ")})` : ""}${reply === "yes" ? "" : `, and always ${reply === "always-here" ? "here" : "in every repo"} from now`}`;
   } else return `steward: answer yes, no, always-here, always-everywhere or ask-again`;
   if (reply !== "ask-again") delete ask.kinds[kind];
   writeFileSync(askFile, JSON.stringify({ at: ask.at || new Date().toISOString(), kinds: ask.kinds, declined: ask.declined }) + "\n");

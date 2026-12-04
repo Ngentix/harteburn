@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { join, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
-import { boardDir, stateDir } from "./paths.mjs";
+import { readBoardFile, stateDir, writeBoardFile } from "./paths.mjs";
 
 /** Failed jobs of a commit's runs, as "<workflow> / <job>". */
 export const failedJobs = (runs) => runs.flatMap((r) => (r.jobs || []).filter((j) => j.conclusion === "failure").map((j) => `${r.name} / ${j.name}`));
@@ -77,10 +77,9 @@ function main() {
     console.log(`CI green for ${full.slice(0, 8)}: ${runs.map((r) => r.name).join(", ")}`);
     return;
   }
-  const f = join(boardDir(root), "board.json");
-  const rec = JSON.parse(readFileSync(f, "utf8"));
+  const rec = JSON.parse(readBoardFile(root, "board.json") ?? "");
   const added = addToBoard(rec, full, failed, previous, new Date().toISOString().slice(0, 10));
-  if (added.length) writeFileSync(f, JSON.stringify(rec, null, 2) + "\n");
+  if (added.length) writeBoardFile(root, "board.json", JSON.stringify(rec, null, 2) + "\n");
   console.log(`CI red for ${full.slice(0, 8)}: ${failed.join(", ")} — ${added.length ? "on the board (found + Yours); run board-md.mjs" : "already on the board"}`);
 }
 

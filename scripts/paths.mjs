@@ -4,7 +4,7 @@
 // variable or a role prefix. The LEGACY names are the ones the plugin used before 0.25.0; the first read of
 // each folder moves it to its new name (see `migrate`), and the old environment variables and role prefix
 // are still honoured, so a product set up before 0.25.0 keeps every record and every CI setting.
-import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 
@@ -83,11 +83,76 @@ export function migrate(root, gitCommonDir, e = process.env) {
   return out;
 }
 
-/** `<root>/.harteburn`, after the migration. */
+/** `<root>/.harteburn`, after the migration. Throws when it is a symbolic link: a committed link to a folder
+ * outside the repo would make every board file that folder's file (PRD-RC-BOARD-LINKS). */
 export function boardDir(root) {
   migrate(root, null, { [HOME_ENV]: "x" });
-  return join(root, BOARD_DIR);
+  const dir = join(root, BOARD_DIR);
+  let st = null;
+  try { st = lstatSync(dir); } catch {} // missing: the caller may create it
+  if (st?.isSymbolicLink()) throw new Error(`${dir} is a symbolic link; HarteBurn does not follow it`);
+  return dir;
 }
+
+/** `path`'s text, read without following a link: null when it is missing, a link, a FIFO or anything but a
+ * regular file. Non-blocking, so a planted FIFO cannot hang a hook. Never throws. */
+export function readNoFollow(path) {
+  let fd;
+  try {
+    const NOFOLLOW = constants.O_NOFOLLOW;
+    if (NOFOLLOW === undefined && lstatSync(path).isSymbolicLink()) return null;
+    fd = openSync(path, constants.O_RDONLY | (NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    if (!fstatSync(fd).isFile()) return null;
+    return readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch {}
+  }
+}
+
+/** Write (or with `append`, add to) `path` without following a link: a link or a FIFO makes it throw and its
+ * target is never opened. Creates the file (0600 when new); the folder must exist. */
+export function writeNoFollow(path, text, { append = false } = {}) {
+  const NOFOLLOW = constants.O_NOFOLLOW;
+  const linked = () => new Error(`${path} is a symbolic link; HarteBurn does not write through it`);
+  const notFile = () => new Error(`${path} is not a regular file; HarteBurn does not write to it`);
+  if (NOFOLLOW === undefined) { let st = null; try { st = lstatSync(path); } catch {} if (st?.isSymbolicLink()) throw linked(); }
+  let fd;
+  try {
+    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | (append ? constants.O_APPEND : 0) | (NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
+  } catch (e) {
+    if (e.code === "ELOOP" || e.code === "EMLINK") throw linked();
+    if (e.code === "ENXIO") throw notFile();
+    throw e;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw notFile();
+    if (!append) ftruncateSync(fd, 0);
+    const buf = Buffer.from(String(text));
+    let off = 0;
+    while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off, append ? null : off);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** A file under `<root>/.harteburn`, read without following a link: its text, or null when it is missing, a link,
+ * a FIFO or anything but a regular file (a repo's committed link to ~/.ssh/... is never read). Never throws.
+ * Every read of a board file goes through here (or readNoFollow, for a path that may fall back to the folder). */
+export function readBoardFile(root, name) {
+  try { return readNoFollow(join(boardDir(root), name)); } catch { return null; }
+}
+
+/** Write a file under `<root>/.harteburn` without following a link: a committed link (say, to
+ * ~/.claude/settings.json) or a FIFO makes it throw, and the target is never opened. Creates the folder and the
+ * file (0600 when new). Every write of a board file goes through here (or writeNoFollow). */
+export function writeBoardFile(root, name, text) {
+  const dir = boardDir(root);
+  mkdirSync(dir, { recursive: true });
+  writeNoFollow(join(dir, name), text);
+}
+
 /** `<git common dir>/harteburn`, after the migration. */
 export function stateDir(gitCommonDir) {
   migrate(null, gitCommonDir, { [HOME_ENV]: "x" });

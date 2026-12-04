@@ -117,6 +117,21 @@ const bare = (s) => visible(s).replace(/\0/g, "");
  *  1a0769b..330afd6). Each extra form only ever refuses more. */
 const keyIn = (re, s) => re.test(s) || re.test(visible(s)) || re.test(bare(s));
 const folded = (s) => bare(s).normalize("NFKD").replace(/\p{M}/gu, "");
+/** A deny term's letters and digits, lower case: terms that differ only in separators are one term. */
+const squashed = (s) => folded(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** A deny term as matched (owner ch, "Build it", 2026-12-02; Security F1 on 78b9e92): anywhere as written, as
+ *  before, or with any run of spaces, tabs, dashes or punctuation between its letters (two spaces, an en dash, a
+ *  slash). A short term (5 letters or digits or fewer) must also stand as a whole word, so it stays out of ordinary
+ *  prose ("each beat", "a quorum"); a longer one needs no edge, so a plural or suffix never frees it (Security F1
+ *  on 295af60). */
+const SHORT_TERM = 5;
+const denyMatcher = (t) => {
+  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const literal = new RegExp(esc(t), "i");
+  const q = squashed(t), edge = q.length <= SHORT_TERM;
+  const loose = new RegExp(`${edge ? "(?<![\\p{L}\\p{N}])" : ""}${[...q].map(esc).join("[^\\p{L}\\p{N}]*")}${edge ? "(?![\\p{L}\\p{N}])" : ""}`, "iu");
+  return (text) => { const f = folded(text); return literal.test(f) || loose.test(f); };
+};
 
 /** The PNG chunks a published image may hold: pixels and how to show them, never text or metadata (tEXt, zTXt,
  *  iTXt, eXIf, iCCP's named profile, tIME and any other). zTXt is compressed, so the line scan could not see a
@@ -179,14 +194,16 @@ export function plan(root) {
   });
   const files = [];
   const refusals = [];
-  const terms = cfg.deny.map((t) => [t, new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")]);
+  const terms = cfg.deny.map((t) => [t, denyMatcher(t)]);
+  // The terms a text names, one per spelling ("a-b" and "ab" are one), as the list first writes it.
+  const named = (hit) => { const seen = new Set(); return terms.filter(([t, m]) => hit(m) && !seen.has(squashed(t)) && seen.add(squashed(t))).map(([t]) => t); };
   for (const e of entries) {
     if (NEVER.some((re) => re.test(e.path)) || !allow.some((re) => re.test(e.path))) continue;
     if (e.mode === "120000" || e.type === "commit") {
       refusals.push(`${e.path}: a ${e.mode === "120000" ? "symlink" : "submodule"} cannot be published (it could carry files from outside the allow-list)`);
       continue;
     }
-    for (const [t, re] of terms) if (re.test(folded(e.path))) refusals.push(`${e.path}: its path names "${t}", a term on the private deny list`);
+    for (const t of named((m) => m(e.path))) refusals.push(`${e.path}: its path names "${t}", a term on the private deny list`);
     for (const [why, re] of LEAKS) if (keyIn(re, e.path)) refusals.push(`${e.path}: its path holds ${why}`);
     const body0 = git(root, ["cat-file", "blob", e.sha], { encoding: "buffer" });
     if (!BINARY.test(e.path) && !Buffer.from(body0.toString("utf8"), "utf8").equals(body0)) {
@@ -208,8 +225,11 @@ export function plan(root) {
       lines = m.lines;
       body = Buffer.from(lines.map((l) => l.text).join("\n"), "utf8");
     }
-    for (const { text: line, n } of lines) {
-      for (const [t, re] of terms) if (re.test(folded(line))) refusals.push(`${e.path}:${n}: names "${t}", a term on the private deny list`);
+    // Each line, and each line joined to the next, so a name split across a line break is still found (named at
+    // the line it starts on).
+    for (const [i, { text: line, n }] of lines.entries()) {
+      const next = lines[i + 1]?.text ?? "";
+      for (const t of named((m) => m(line) || (!m(next) && m(`${line}\n${next}`)))) refusals.push(`${e.path}:${n}: names "${t}", a term on the private deny list`);
       for (const [why, re] of LEAKS) if (keyIn(re, line)) refusals.push(`${e.path}:${n}: holds ${why}`);
     }
     files.push({ path: e.path, mode: e.mode, body });

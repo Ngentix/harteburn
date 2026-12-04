@@ -17,7 +17,7 @@
 // the Tech Lead's own command fails until the record is put right. An unreadable record still writes
 // a one-line note. The record's runs come from the dispatch ledger (board-schema.mjs runsFromLedger).
 
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join, isAbsolute, relative, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -26,7 +26,7 @@ import { BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMi
 import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity } from "./board-security.mjs";
 import { seatGate } from "./seat-gate.mjs";
 import { homeFlag } from "./login.mjs";
-import { boardDir, stateDir } from "./paths.mjs";
+import { boardDir, readBoardFile, readNoFollow, stateDir, writeBoardFile, writeNoFollow } from "./paths.mjs";
 
 const MARK = { done: "[x]", dropped: "[~]", doing: "[ ]", todo: "[ ]", blocked: "[!]" };
 const BEAT_WORD = { done: "Done", todo: "To do", here: "Here", blocked: "Blocked", dropped: "Dropped" };
@@ -241,6 +241,14 @@ export function openRecordPointer(root, rec) {
   return [];
 }
 
+/** The record's id as a file name, or a throw: it names the log and stamps files, and a committed board.json
+ * whose id holds "/" or ".." would write outside the repo (Security F2, PRD-RC-BOARD-LINKS). */
+export function plainId(id) {
+  const s = String(id ?? "");
+  if (!/^[A-Za-z0-9._-]+$/.test(s) || s === "." || s === "..") throw new Error("the record's id is not a plain name (letters, digits, . _ - only); nothing was written");
+  return s;
+}
+
 /** Where the log lives: the repo's git dir (never committed, like the ledger), else .harteburn/. */
 export function logPath(root, rec) {
   let dir = boardDir(root);
@@ -248,12 +256,13 @@ export function logPath(root, rec) {
     let g = execFileSync("git", [...SAFE, "rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     if (g) dir = stateDir(isAbsolute(g) ? g : join(root, g));
   } catch {}
-  return join(dir, `log-${rec.id || slugOf(rec.title)}.jsonl`);
+  return join(dir, `log-${plainId(rec.id || slugOf(rec.title))}.jsonl`);
 }
 
+// The log, its stamps and the ledger beside it live in the git dir, else (no git) in .harteburn/, which a repo
+// can commit: each is read and written without following a link or opening a FIFO (PRD-RC-BOARD-LINKS, Security F1).
 function readLog(file) {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((l) => {
+  return (readNoFollow(file) ?? "").split("\n").filter(Boolean).flatMap((l) => {
     try {
       return [JSON.parse(l)];
     } catch {
@@ -286,10 +295,10 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   }
   if (assignIds(record) && persist) persist(record);
   // The board's own stamps, beside the log; only this script writes them (board-schema.mjs applyStamps).
-  const stampsFile = join(dirname(file), `stamps-${record.id}.json`);
+  const stampsFile = join(dirname(file), `stamps-${plainId(record.id)}.json`);
   let stamps = {};
   try {
-    stamps = JSON.parse(readFileSync(stampsFile, "utf8"));
+    stamps = JSON.parse(readNoFollow(stampsFile) ?? "{}");
   } catch {}
   const was = JSON.stringify(stamps);
   let head = "";
@@ -309,7 +318,7 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   const security = securityCheck(root, record, stamps, seats.ledger, { local });
   if (JSON.stringify(stamps) !== was) {
     mkdirSync(dirname(stampsFile), { recursive: true });
-    writeFileSync(stampsFile, JSON.stringify(stamps, null, 1) + "\n");
+    writeNoFollow(stampsFile, JSON.stringify(stamps, null, 1) + "\n");
   }
   runsFromLedger(record, ledger);
   const rows = readLog(file);
@@ -332,7 +341,7 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   const fresh = moving.map((i) => ({ ts: before ? null : now.toISOString(), ...(before ? { migrated: true } : {}), ...i }));
   if (fresh.length) {
     mkdirSync(join(file, ".."), { recursive: true });
-    appendFileSync(file, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    writeNoFollow(file, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", { append: true });
   }
   record.items = (record.items || []).filter((i) => !FINISHED.includes(i.state) || kept(i));
   const all = [...rows, ...fresh];
@@ -353,7 +362,8 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
 export function changedSinceAccepted(record, okFile) {
   const strip = (r) => JSON.stringify({ ...r, updated_at: undefined });
   try {
-    return strip(JSON.parse(readFileSync(okFile, "utf8"))) !== strip(record);
+    // okFile is `<root>/.harteburn/board.ok.json`: read without following a link (PRD-RC-BOARD-LINKS).
+    return strip(JSON.parse(readBoardFile(join(okFile, "..", ".."), "board.ok.json") ?? "")) !== strip(record);
   } catch {
     return true;
   }
@@ -364,6 +374,7 @@ export function changedSinceAccepted(record, okFile) {
 // Started by its own path? Real paths on both sides: Node reports this module's real path, while
 // argv[1] is the path as typed — on macOS a temp folder (/var → /private/var) or any symlinked
 // checkout differs, and the script silently did nothing (found 2026-10-18, tests/main-guard).
+const lstatOr = (p) => { try { return lstatSync(p); } catch { return null; } };
 function startedDirectly() {
   try {
     return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
@@ -377,7 +388,9 @@ if (process.argv[1] && startedDirectly()) {
   let md;
   let problems = [];
   try {
-    const raw = existsSync(src) ? JSON.parse(readFileSync(src, "utf8")) : null;
+    const text = readBoardFile(root, "board.json");
+    if (text === null && (existsSync(src) || lstatOr(src))) throw new Error(".harteburn/board.json is a link or not a regular file; HarteBurn does not follow it");
+    const raw = text !== null ? JSON.parse(text) : null;
     if (raw && typeof raw === "object" && Object.keys(raw).length && !raw.title) {
       // A record with keys but no title would render "No objective yet" in silence (Prover, 2026-10-21).
       problems = [`the record has no \`title\` (its keys: ${Object.keys(raw).slice(0, 8).join(", ")})`];
@@ -386,7 +399,7 @@ if (process.argv[1] && startedDirectly()) {
     else {
       const save = (rec) => {
         const text = JSON.stringify(rec, null, 1) + "\n";
-        if (text !== readFileSync(src, "utf8")) writeFileSync(src, text);
+        if (text !== readBoardFile(root, "board.json")) writeBoardFile(root, "board.json", text);
       };
       // One open record per tree, checked before anything is written: a refused rename must leave no
       // stamp store behind under its new id (Prover, 2026-10-21, round 4).
@@ -412,11 +425,12 @@ if (process.argv[1] && startedDirectly()) {
     problems = [`the record could not be read: ${e.message}`];
     md = `# HarteBurn board\n\n⛔ **The board refuses this record: 1 problem. Put it right first.**\n- ${problems[0]}\n`;
   }
-  writeFileSync(join(boardDir(root), "board.md"), md);
+  try { writeBoardFile(root, "board.md", md); } catch (e) { problems.push(e.message); }
   // The live page is fed board.ok.json only: written when the board accepts the record, left at the last
   // accepted one when it refuses (retro 2026-11-19, jg ratified Change 2: a parallel publish of a refused
   // board.json reached the owner's page twice).
-  if (!problems.length && existsSync(src)) writeFileSync(join(boardDir(root), "board.ok.json"), readFileSync(src, "utf8"));
+  const accepted = problems.length ? null : readBoardFile(root, "board.json");
+  if (accepted !== null) try { writeBoardFile(root, "board.ok.json", accepted); } catch (e) { problems.push(e.message); }
   if (problems.length) {
     process.stderr.write(`⛔ The board refuses .harteburn/board.json (${problems.length} problem${problems.length > 1 ? "s" : ""}):\n${problems.map((p) => `- ${p}\n`).join("")}`);
     process.exitCode = 1;

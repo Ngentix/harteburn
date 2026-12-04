@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.6 — 2026-12-03
+
+**A Done piece keeps its Security pass after a history rewrite, no board file is read or written through a link, and a build trim says why it freed nothing and never runs a repo's own cargo.**
+
+**A Done piece keeps the Security pass the board witnessed after its commits are rewritten or pruned.** Before, a history rewrite followed by a gc left a Done piece refused for good with "could not read its diff (git failed)". Now it keeps its stored pass while all of these hold: the pass was stored while the piece was Done and every commit resolved; the commit it judged and the piece's own end still exist; the code it judged on the security-domain paths is unchanged; and no refusal, and no "does not hold" the board has not yet read, is open on it. A rewrite before Done still refuses. The refusal now names the lost commits: put them back (for example from a branch, a tag or the reflog) and the board reads the piece again.
+
+**No `.harteburn/` file is read or written through a link or a FIFO.** A repo you open could commit a link under `.harteburn/`, and the board followed it: a linked `changes.json` let an ordinary `/retro` Change overwrite a file outside the repo, such as your Claude Code settings. Now every board read and write in the hook and the scripts takes regular files only, never follows a link and never waits on a FIFO. A `.harteburn` folder that is itself a link is refused. Two older gaps are also closed: with no git dir, the board's log, stamps and ledger never follow a link; and a record id with `../` can no longer place files outside the repo. If the board now refuses a `.harteburn` folder or file as a link, replace the link with the real file or folder. If your org pins HarteBurn in managed settings, move the pin to `v0.28.6`: this release closes that file overwrite.
+
+**A build trim you said yes to frees something, or says why not.** The steward's trim of a Rust `target/` folder always used a 20 GB limit, so a folder under 20 GB freed 0 B with no reason given. The limit is now the smaller of 20 GB and half the folder. A 0 B result names its reason: cargo-sweep failed (with its error line), found nothing it may remove, is not installed, or no trim is due. A folder the steward cannot read is listed and never proposed, and a target folder outside the repo is never trimmed. A repo you open can no longer choose the cargo the trim runs, through its `rust-toolchain.toml`, a cargo alias or a relative PATH entry. If rustup has no default toolchain, the trim is refused until you run `rustup default stable`.
+
 ## 0.28.5 — 2026-12-02
 
 **The team reads a design before you are asked about it, a timebox overrun is shown instead of refused, Done may hold 12 lines, and the board page shows only what it accepted.**

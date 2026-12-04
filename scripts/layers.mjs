@@ -3,10 +3,10 @@
 // User lives on this machine. A core Change built here is an override until it is submitted;
 // a plugin update does not carry it, and does not delete it.
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { BOARD_DIR, LEGACY, boardDir, homeDir } from "./paths.mjs";
+import { BOARD_DIR, LEGACY, boardDir, homeDir, readBoardFile, writeBoardFile } from "./paths.mjs";
 
 export function userHome(env = process.env) {
   return homeDir(env);
@@ -21,16 +21,31 @@ export function layerOf(where = "") {
   return "project";
 }
 
-function readList(path) {
-  if (!existsSync(path)) return [];
-  const data = JSON.parse(readFileSync(path, "utf8"));
+// The project layer lives in the board folder, so it is read and written only through readBoardFile and
+// writeBoardFile (`root` set): a committed link or FIFO there is never read or written through, and a file
+// that is not JSON is refused without echoing its text (PRD-RC-BOARD-LINKS).
+function readList(path, root) {
+  let text;
+  if (root !== undefined) {
+    if (!existsSync(path) && !isLink(path)) return [];
+    text = readBoardFile(root, "changes.json");
+    if (text === null) throw new Error("the board folder's changes.json is a link or not a regular file; HarteBurn does not follow it");
+  } else {
+    if (!existsSync(path)) return [];
+    text = readFileSync(path, "utf8");
+  }
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error(`${root !== undefined ? "the board folder's changes.json" : path} is not valid JSON`); } // its text is never echoed
   return Array.isArray(data) ? data : [];
 }
 
-function writeList(path, rows) {
+function writeList(path, rows, root) {
+  const text = JSON.stringify(rows, null, 2) + "\n";
+  if (root !== undefined) return writeBoardFile(root, "changes.json", text);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(rows, null, 2) + "\n", { mode: 0o600 });
+  writeFileSync(path, text, { mode: 0o600 });
 }
+const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
 
 export function layerPath(layer, { root = process.cwd(), home = userHome() } = {}) {
   if (layer === "project") return join(boardDir(root), "changes.json");
@@ -51,14 +66,15 @@ export function placeChange(change, opts = {}) {
     layer,
     at: change.at || new Date().toISOString(),
   };
-  const rows = readList(path);
+  const root = layer === "project" ? (opts.root ?? process.cwd()) : undefined;
+  const rows = readList(path, root);
   rows.push(row);
-  writeList(path, rows);
+  writeList(path, rows, root);
   return { path, row };
 }
 
 export function readLayer(layer, opts = {}) {
-  return readList(layerPath(layer, opts));
+  return readList(layerPath(layer, opts), layer === "project" ? (opts.root ?? process.cwd()) : undefined);
 }
 
 const invoked = process.argv[1] && process.argv[1].endsWith("layers.mjs");
@@ -73,8 +89,9 @@ if (invoked) {
   if (place >= 0) {
     const change = JSON.parse(readFileSync(process.argv[place + 1], "utf8"));
     const root = rootFlag >= 0 ? process.argv[rootFlag + 1] : process.cwd();
-    const { path, row } = placeChange(change, { root });
-    console.log(`${row.layer} ${path}`);
+    let placed;
+    try { placed = placeChange(change, { root }); } catch (e) { console.error(`layers: ${e.message}`); process.exit(2); }
+    console.log(`${placed.row.layer} ${placed.path}`);
     process.exit(0);
   }
   console.error("usage: layers.mjs --route <where> | --place <file.json> [--root <repo>]");

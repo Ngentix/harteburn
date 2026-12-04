@@ -20,7 +20,7 @@ export { unlockQuestion, UNLOCK_HEADER, UNLOCK_OPTIONS, UNLOCK_DESCRIPTIONS, acc
 // A typed "accept piece n:" line counts only when typed before this (PRD-RC-SECURITY-14): from then on
 // the owner accepts by a click on acceptQuestion. Earlier typed lines keep counting (jg 2026-11-05).
 export const TYPED_UNTIL = "2026-11-07T00:00:00.000Z";
-import { BOARD_DIR, LEGACY, boardDir, stateDir } from "./paths.mjs";
+import { BOARD_DIR, LEGACY, readBoardFile, stateDir } from "./paths.mjs";
 
 export const HOUSE_RULES = "docs/_house-rules.md";
 export const TABLE_HEADING = /^## Security-domain paths\s*$/;
@@ -522,13 +522,14 @@ function pieceStart(root, st, stamps) {
   const head = exactCommit(root, st.head);
   if (!head) throw new Error("head is not a commit");
   if (!st.from_head) return head;
-  // A stamped start that is not a commit refuses, never shrinks the range (Architect, rounds 8 and 14).
+  // A stamped start that is not a commit refuses any new verdict and never shrinks the range (Architect,
+  // rounds 8 and 14); only a pass the board stored while the range was readable stands (securityCheck, keptLost).
   const from = exactCommit(root, st.from_head);
   if (!from) throw new Error("from_head is not a commit");
   return git(root, ["merge-base", "--end-of-options", head, from]).trim();
 }
-function pieceRange(root, rec, stamps, n) {
-  const start = pieceStart(root, stamps.pieces[n], stamps);
+/** The piece whose start ends piece `n`'s range: the first one started at or after `n` ended. */
+function nextPiece(root, rec, stamps, n) {
   const ended = Date.parse(String(stamps.pieces[n].ended_at ?? ""));
   let next = null, first = Infinity;
   for (const q of rec.pieces || []) {
@@ -538,7 +539,73 @@ function pieceRange(root, rec, stamps, n) {
     first = begun;
     next = q.n;
   }
+  return next;
+}
+function pieceRange(root, rec, stamps, n) {
+  const start = pieceStart(root, stamps.pieces[n], stamps);
+  const next = nextPiece(root, rec, stamps, n);
   return { start, end: next == null ? null : pieceStart(root, stamps.pieces[next], stamps), next };
+}
+/** A piece's stamped start commits (`head`, `from_head`) that git no longer has: rewritten or pruned. */
+// Asked of git each time, never exactCommit's cache: a commit seen earlier in this process may be gone now.
+const lostStamps = (root, st) => [st?.head, st?.from_head].filter((x) => x != null && !(FULL.test(String(x)) && commitOf(root, x) === x));
+
+/**
+ * A Done piece whose stamped commits git has lost (`gone`: its own, and the next piece's that end its
+ * range) can no longer be judged afresh: no new verdict counts on a range the board cannot read. It
+ * keeps only the pass the board stored, which it writes only in a render where the piece was Done and
+ * every commit resolved, and drops when the piece reopens (board-schema.mjs applyStamps): so a rewrite
+ * before Done finds none. Returns null when that pass stands, "" when no table holds the piece, else
+ * why it does not. Forging the stamps themselves is out of the lock's scope (B13).
+ */
+function keptLost(root, rec, stamps, ledger, p, st, gone, { env, local, globs, passed, all }) {
+  const held = [...new Set([...(globs || []), ...[st.head, st.from_head, stamps?.opened_head].flatMap((x) => (x && tableGlobsAt(root, x)) || [])])];
+  if (!held.length) return "";
+  held.push(HOUSE_RULES);
+  const re = heldRes(held);
+  if (local?.error) return local.error;
+  const sec = st.security;
+  if (!sec) return "the board holds no Security verdict it saw on this piece while it was Done";
+  const next = gone.next;
+  const delta = localDelta(st.from_local || {}, next == null ? local.files : stamps.pieces[next].from_local || {});
+  if ((sec.local ?? "[]") !== JSON.stringify(delta)) return "the session files changed after its stored Security verdict";
+  if (!stampHolds(root, rec, sec, ledger, env)) return "its stored Security verdict no longer agrees with the ledger or its transcript";
+  if (!(FULL.test(String(sec.head)) && commitOf(root, sec.head) === sec.head)) return `the commit its stored Security verdict judged (${String(sec.head).slice(0, 12)}) is gone too`;
+  // The code it judged is unchanged as far as git can still tell: to the next piece's start, or HEAD
+  // for the tip piece. When that start is lost, to this piece's own end stamp, and only while the next
+  // piece keeps its own pass, judged earlier in this render (Architect on the lost-commits design, A1).
+  let end = null;
+  if (gone.end.length) {
+    end = FULL.test(String(st.end_head)) && commitOf(root, st.end_head) === st.end_head ? st.end_head : "";
+    if (!end) return "its own end commit is gone too";
+    const nq = (rec.pieces || []).find((q) => q.n === next);
+    if (!nq || !["done", "dropped"].includes(nq.state) || !passed.has(next)) return `piece ${next}, which starts where it ends, does not keep a Security pass`;
+  } else if (next != null) end = pieceStart(root, stamps.pieces[next], stamps);
+  const same = end ? isAncestor(root, end, sec.head) || !changedIn(root, sec.head, end, re).length : !changedSince(root, sec.head, re).length;
+  if (!same) return "code on the security table changed after its stored Security verdict";
+  if ((st.refused || []).some((x) => !x.cleared)) return 'a stored "does not hold" on it is still open';
+  // A run is this piece's by its base: the base on the stored pass's own ledger row (the piece's start
+  // when the board stored the pass, and the only base it counted then; Security F1 on the design), or
+  // either start stamp for a row from before stored bases. While the piece's own start stamps resolve,
+  // its start is computable and every canonical run names it, so a lost base is another piece's; only a
+  // piece whose own start is lost counts a base git no longer has (over-holds, never under-holds).
+  const row = (ledger || []).find((d) => d?.event == null && isSecurity(d.role) && ledgerId(d) === sec.dispatch);
+  const bases = new Set((row?.base ? [row.base] : [st.head, st.from_head]).filter(Boolean));
+  if (!gone.own.length) bases.add(pieceStart(root, st, stamps));
+  const lostBase = (b) => gone.own.length > 0 && !(FULL.test(String(b)) && (b === emptyTree(root) || commitOf(root, b) === b));
+  const ours = (b) => b != null && (bases.has(b) || lostBase(b));
+  const started = Date.parse(st.started_at || "") || 0, storedAt = Date.parse(sec.at || "") || 0;
+  const cleared = new Set((st.refused || []).filter((x) => x.cleared).map((x) => x.id));
+  // A readable "does not hold" on a base that is now lost counts only if it ended after the stored pass
+  // (its transcript's time): one before it was read by the board then, on a base that was not the
+  // piece's start, so never this piece's verdict (a mis-ranged run on a forked repo's board, 2026-12-03).
+  const unseen = all.find((x) => x.word === "does not hold" && Date.parse(x.ts) > started && !cleared.has(x.id) &&
+    (bases.has(x.base) || (lostBase(x.base) && Date.parse(x.ts) > storedAt)));
+  if (unseen) return `Security run ${unseen.id} on it says "does not hold" and the board never stored it`;
+  const known = new Set([sec.dispatch, sec.stopped?.run, ...(sec.closed_seen && closedNow(rec) ? sec.known || [] : [])].filter(Boolean));
+  const lost = (ledger || []).find((d) => d?.event == null && isSecurity(d.role) && d.board === rec.id && ours(d.base) && !known.has(ledgerId(d)) && !all.some((x) => x.id === ledgerId(d)) && !narrowedRun(d, ledger, env));
+  if (lost) return `a Security run on it (${ledgerId(lost)}) cannot be read`;
+  return null;
 }
 
 /** The table's paths in `text`, sorted, or null: what the lock reads from the house rules. */
@@ -978,7 +1045,25 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
   if (badOpened)
     for (const p of rec.pieces || [])
       if (["done", "dropped"].includes(p.state)) res.problems.push(`Piece ${p.n}: the record's opened_head stamp (${JSON.stringify(stamps.opened_head)}) is not a commit: it stays refused until it is put back`);
-  for (const p of rec.pieces || []) {
+  // A piece whose range end (the next piece's start) git has lost is judged after the pieces that follow
+  // it, latest first: it keeps its stored pass only if the next piece keeps its own (Architect on the
+  // lost-commits design, A1). The others keep their order.
+  const endLost = (p) => {
+    const st = stamps?.pieces?.[p.n];
+    if (!st?.head && !st?.from_head) return false;
+    try {
+      const nx = nextPiece(root, rec, stamps, p.n);
+      return nx != null && lostStamps(root, stamps.pieces[nx]).length > 0;
+    } catch {
+      return false;
+    }
+  };
+  const lostEnd = new Set((rec.pieces || []).filter(endLost).map((p) => p.n));
+  const begunAt = (p) => Date.parse(String(stamps?.pieces?.[p.n]?.started_at ?? "")) || 0;
+  const order = [...(rec.pieces || []).filter((p) => !lostEnd.has(p.n)), ...(rec.pieces || []).filter((p) => lostEnd.has(p.n)).sort((a, b) => begunAt(b) - begunAt(a))];
+  // The pieces that kept or got a Security pass in this render.
+  const passed = new Set();
+  for (const p of order) {
     const st = stamps?.pieces?.[p.n];
     // A dropped piece's commits stay in the repo: it is held like a done one (automated review, 2bbb933).
     if (!["done", "dropped"].includes(p.state)) continue;
@@ -1002,6 +1087,28 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         legacy = Date.parse(String(st?.ended_at ?? "")) < from;
       } else legacy = opened < from && begun < from;
       if (!legacy) res.problems.push(`${at} has no start commit in the board's stamps (the board writes it when a piece starts; it was removed): the piece stays refused until it is put back`);
+      continue;
+    }
+    // Commits the piece's range is stamped with that git has lost (a history rewrite, then gc).
+    let gone;
+    try {
+      const nx = nextPiece(root, rec, stamps, p.n);
+      gone = { own: lostStamps(root, st), next: nx, end: nx == null ? [] : lostStamps(root, stamps.pieces[nx]) };
+    } catch {
+      gone = { own: [], end: [] };
+    }
+    if (gone.own.length || gone.end.length) {
+      try {
+        const why = keptLost(root, rec, stamps, ledger, p, st, gone, { env, local, globs, passed, all: (all ||= verdicts(root, rec.id, ledger, { env })) });
+        if (why == null) {
+          passed.add(p.n);
+          res.shown[p.n] = `${shownText(st.security)}${st.security.stopped ? ` · security: review ${st.security.stopped.run} stopped by the builder ${when(st.security.stopped.killed)}; owner unlocked ${when(st.security.stopped.unlocked)}` : ""} · its commits ${[...gone.own, ...gone.end].map((x) => x.slice(0, 7)).join(", ")} were rewritten or pruned after this verdict`;
+        } else if (why) {
+          res.problems.push(`${at}: its stamped commits ${[...new Set([...gone.own, ...gone.end])].map((x) => x.slice(0, 12)).join(", ")} no longer exist (a history rewrite or a prune), and ${why}: it stays refused until those commits are put back (fetch them, or \`git update-ref\` from a reflog or a backup); a new piece starts from the same commits, so it cannot take the work`);
+        }
+      } catch {
+        res.problems.push(`${at}: the board could not read its diff (git failed): it stays refused until it can`);
+      }
       continue;
     }
     try {
@@ -1180,6 +1287,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         }
         keep(st.security);
         shown(shownText(st.security));
+        passed.add(p.n);
         continue;
       }
       delete st.security;
@@ -1188,7 +1296,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       const v = covering.find((x) => x.word === "holds" && honest(x)) || covering.find((x) => accepted(x));
       if (!v) {
         // When a holds covers HEAD's commits and only files on disk are new to it, name them: an untracked
-        // file under a `**` row otherwise blocks the piece with no word of why (hbeat-1, 2026-12-01).
+        // file under a `**` row otherwise blocks the piece with no word of why (a forked repo's board, 2026-12-01).
         const tip = end ? "" : commitOf(root, "HEAD");
         const near = tip && all.find((x) => x.word === "holds" && honest(x) && Date.parse(x.ts) > started && exactStart(root, x.base) === start &&
           exactCommit(root, x.head) && isAncestor(root, x.head, "HEAD") && sameLocal(x) && !changedIn(root, x.head, tip, re).length);
@@ -1208,6 +1316,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       keep(seen);
       st.security = seen;
       shown(shownText(seen));
+      passed.add(p.n);
     } catch {
       res.problems.push(`${at}: the board could not read its diff (git failed): it stays refused until it can`);
     }
@@ -1491,7 +1600,7 @@ if (process.argv[1] && startedDirectly() && process.argv[2] === "--prompt") {
     if (id != null) {
       if (!/^[\w.-]+$/.test(id) || !/^\d+$/.test(String(n))) throw new Error("bad id or piece");
       const stamps = JSON.parse(readFileSync(join(stateDir(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim()), `stamps-${id}.json`), "utf8"));
-      const rec = JSON.parse(readFileSync(join(boardDir(root), "board.json"), "utf8"));
+      const rec = JSON.parse(readBoardFile(root, "board.json") ?? "");
       const { next } = pieceRange(root, rec, stamps, Number(n));
       const files = sessionFiles(root);
       if (files.error) throw new Error(files.error);

@@ -40,7 +40,7 @@ import { join, dirname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reminderLines } from "../scripts/steward.mjs";
 import { behindNotice } from "../scripts/rules-fetch.mjs";
-import { boardDir, env, homeDir, isRole, migrate, roleOf, stateDir, STATE_DIR } from "../scripts/paths.mjs";
+import { boardDir, env, homeDir, isRole, migrate, readBoardFile, roleOf, stateDir, STATE_DIR } from "../scripts/paths.mjs";
 import { licenseHome, licensePath, readLicense } from "../scripts/login.mjs";
 import { SEAT_PUBLIC_KEY, actorSeats, goLine } from "../scripts/seats.mjs";
 
@@ -371,7 +371,7 @@ export function recordGos(input, root, opts = {}) {
  * Only the header line counts, from the start of a line: a Done line may quote it (Prover, 2026-10-21). */
 export function boardRefusal(root) {
   try {
-    const head = readFileSync(join(boardDir(root), "board.md"), "utf8").slice(0, 4000);
+    const head = (readBoardFile(root, "board.md") ?? "").slice(0, 4000);
     const m = head.match(/^⛔ \*\*The board refuses this record: (\d+) problems?/m);
     return m ? `the board refuses its record (${m[1]} problem${m[1] === "1" ? "" : "s"})` : "";
   } catch {
@@ -419,7 +419,7 @@ export function sessionTree(input, projectDir) {
 /** `{ board: <id> }` of the open objective in `<root>/.harteburn/board.json`, or nothing. */
 export function boardId(root) {
   try {
-    const rec = JSON.parse(readFileSync(join(boardDir(root), "board.json"), "utf8"));
+    const rec = JSON.parse(readBoardFile(root, "board.json") ?? "");
     return rec?.id && rec.status !== "closed" ? { board: String(rec.id) } : {};
   } catch {
     return {};
@@ -455,7 +455,7 @@ export const HANDOFF_TOKENS_DEFAULT = 500000; // jg 2026-10-15: 150k cut objecti
  * only at a piece's start and end) or "full", the default for anything else, a missing or unreadable file too. */
 export function harteburnMode(root) {
   try {
-    const mode = JSON.parse(readFileSync(join(boardDir(root), "settings.json"), "utf8")).mode;
+    const mode = JSON.parse(readBoardFile(root, "settings.json") ?? "").mode;
     return mode === "bookends" ? "bookends" : "full";
   } catch {
     return "full";
@@ -473,8 +473,8 @@ export function inIde(env = process.env) {
 /** The repo's live board: the claude.ai page (`.harteburn/board.url`) and, in the IDE, its Markdown
  * mirror (`.harteburn/board.md`, kept open as a preview). One record feeds both. */
 export function boardLine(root, ide = inIde()) {
-  const f = root ? join(boardDir(root), "board.url") : "";
-  const url = f && existsSync(f) ? readFileSync(f, "utf8").trim() : "";
+  let url = "";
+  try { url = root ? (readBoardFile(root, "board.url") ?? "").trim() : ""; } catch {}
   const update = `UPDATE (every beat change, dispatch/return, gate, scope change; never >10 min): edit ONLY the changed lines of .harteburn/board.json (Edit; whole only at /frame; done_when = the Done checklist), run \`node "${join(PLUGIN_ROOT, "scripts", "board-md.mjs")}" <repo root>\` (moves done items to the log), then ArtifactData set objectives/<id> file_path .harteburn/board.ok.json.`;
   if (!url) {
     return `BOARD: none for this repo yet; /frame creates it (page, .harteburn/board.url, IDE preview). ${update}`;
@@ -501,8 +501,10 @@ export function boardOpenedBefore(root, id) {
 
 /** In the IDE, open the board's Markdown mirror as a tab (VS Code shows it as a live preview), once per objective. */
 export function openIdeBoard(root) {
-  const md = root ? join(boardDir(root), "board.md") : "";
-  if (!md || !existsSync(md) || !inIde()) return false;
+  // Only a regular board.md, never a link or FIFO a repo committed (PRD-RC-BOARD-LINKS).
+  let md = "";
+  try { md = root ? join(boardDir(root), "board.md") : ""; } catch {}
+  if (!md || !inIde() || readBoardFile(root, "board.md") === null) return false;
   if (boardOpenedBefore(root, boardId(root)?.board)) return false;
   try {
     spawn("code", ["-r", md], { detached: true, stdio: "ignore" }).unref();
@@ -990,10 +992,10 @@ function main(mode) {
     }
     case "handoff": {
       // A handoff written by /handoff loads once into the next session: after /clear (the default, jg 2026-10-30), a new window, or a resume.
-      const f = root ? join(boardDir(root), "handoff.md") : "";
-      if (!f || !existsSync(f)) return;
-      const text = readFileSync(f, "utf8").trim();
-      renameSync(f, join(boardDir(root), "handoff.loaded.md"));
+      // Read without following a link or opening a FIFO: a committed link would paste its target into the context.
+      const text = root ? readBoardFile(root, "handoff.md")?.trim() : null;
+      if (text == null) return;
+      renameSync(join(boardDir(root), "handoff.md"), join(boardDir(root), "handoff.loaded.md"));
       if (!text) return;
       emit("SessionStart", fitToCap(`HANDOFF waiting (from the previous conversation; resume it when the owner says go, after opening the board):\n${text}`, "the handoff"));
       return;

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { phone } from "./phone.mjs";
 import { readLicense, licenseHome } from "./login.mjs";
-import { boardDir, stateDir } from "./paths.mjs";
+import { readBoardFile, stateDir } from "./paths.mjs";
 
 const BOARD_ID = /[^A-Za-z0-9._-]/g;
 export const LEDGER_FIELDS = ["ts", "event", "role", "board", "tokens", "minutes", "model"];
@@ -26,9 +26,10 @@ function syncedLicense(root, opts) {
 export async function pushBoard(root, opts = {}) {
   const { lic, reason } = syncedLicense(root, opts);
   if (!lic) return { sent: false, reason };
-  const src = join(boardDir(root), "board.json");
-  if (!existsSync(src)) return { sent: false, reason: "no board" };
-  const record = JSON.parse(readFileSync(src, "utf8"));
+  // Never through a link or FIFO: a committed link would send its target to the service (PRD-RC-BOARD-LINKS).
+  const text = readBoardFile(root, "board.json");
+  if (text === null) return { sent: false, reason: "no board" };
+  const record = JSON.parse(text);
   const id = String(record.id || "board").replace(BOARD_ID, "").slice(0, 80) || "board";
   return phone("board", { id, record }, opts);
 }
