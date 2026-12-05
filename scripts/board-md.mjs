@@ -23,7 +23,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMinutes, currentTimebox, assignIds, slugOf, refusals, runsFromLedger, applyStamps, heldToRules, LIVE_RULES_FROM, deferredRegression, triageRefusals } from "./board-schema.mjs";
-import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity } from "./board-security.mjs";
+import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity, startsAtOwnHead } from "./board-security.mjs";
 import { seatGate } from "./seat-gate.mjs";
 import { homeFlag } from "./login.mjs";
 import { boardDir, readBoardFile, readNoFollow, stateDir, writeBoardFile, writeNoFollow } from "./paths.mjs";
@@ -310,7 +310,8 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   if (head) local = sessionFiles(root);
   // When this record's Security runs were dispatched or ended: a parked piece judged while it ran keeps its start.
   const securityRuns = (ledger || []).filter((r) => r && isSecurity(r.role) && r.board === record.id).map((r) => String(r.ts ?? ""));
-  const stamped = applyStamps(record, stamps, now, { head, local: local && (local.files || {}), securityRuns });
+  const startsAtHead = root && head ? (n, prevEnd, h) => startsAtOwnHead(root, record, stamps, n, prevEnd, h) : undefined;
+  const stamped = applyStamps(record, stamps, now, { head, local: local && (local.files || {}), securityRuns, startsAtHead });
   // A Team license: the right seat's typed go, before Security reads the ledger (a builder's accept
   // must not clear a verdict). Cloud, and no license, leaves the ledger as it is.
   const seats = seatGate(root, record, stamps, ledger, { now: now.getTime(), ...(home && { home }) });

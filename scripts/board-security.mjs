@@ -541,6 +541,40 @@ function nextPiece(root, rec, stamps, n) {
   }
   return next;
 }
+/**
+ * Whether a piece now starting at `head` starts there, not at the merge-base with the earlier end
+ * `prevEnd` (Architect, hb-seats-1 piece 7, round 2, 2026-12-04). Only when `prevEnd` is off `head`'s
+ * history (squash-merged) and every done or dropped piece whose range runs open to HEAD (no stamped
+ * piece started after it ended) has a stored pass on a commit whose tree is `head`'s: their ranges
+ * then already cover every commit up to `head`. Otherwise the start stays the merge-base, so a gap
+ * commit no verdict saw belongs to the new piece (tests/board-security.test.mjs, "ranges: an end
+ * commit off the next piece's history"). Decided once, when the start is stamped.
+ */
+export function startsAtOwnHead(root, rec, stamps, n, prevEnd, head) {
+  try {
+    const h = exactCommit(root, head), e = exactCommit(root, prevEnd);
+    if (!h || !e || isAncestor(root, e, h)) return false;
+    const begunAt = (q) => Date.parse(String(stamps.pieces?.[q]?.started_at ?? ""));
+    const mine = begunAt(n);
+    if (!Number.isFinite(mine)) return false;
+    // Pieces started with this one (the same render) are its siblings, never "after" the earlier ends.
+    const open = (rec.pieces || []).filter((q) => {
+      const sq = stamps.pieces?.[q.n];
+      if (q.n === n || !["done", "dropped"].includes(q.state) || !sq?.end_head) return false;
+      const ended = Date.parse(String(sq.ended_at ?? ""));
+      return !(rec.pieces || []).some((o) => o.n !== n && o.n !== q.n && begunAt(o.n) >= ended && begunAt(o.n) < mine);
+    });
+    if (!open.length) return false;
+    const tree = (c) => git(root, ["rev-parse", "--verify", "--end-of-options", `${c}^{tree}`]).trim();
+    const want = tree(h);
+    return open.every((q) => {
+      const sec = stamps.pieces[q.n].security;
+      return sec?.verdict && sec.head && exactCommit(root, sec.head) && tree(sec.head) === want;
+    });
+  } catch {
+    return false;
+  }
+}
 function pieceRange(root, rec, stamps, n) {
   const start = pieceStart(root, stamps.pieces[n], stamps);
   const next = nextPiece(root, rec, stamps, n);

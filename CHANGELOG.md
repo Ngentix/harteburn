@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.9 — 2026-12-04
+
+**A piece you start after earlier pieces were squash-merged starts where you are, and no longer reopens their Security refusals.**
+
+**A new piece after a squash merge starts at your current commit when the earlier pieces already pass there.** Before, if earlier Done pieces were squash-merged into main and you then started a new piece, the board started it back at the fork point. That gave the new piece the earlier pieces' work. It also cut those pieces' own ranges short, so refusals they had already cleared came back on them. Now the new piece starts at your current commit, as long as each earlier piece whose range runs up to it has a holds there, or a "does not hold" you accepted, on that same code. If any of them has neither, the piece still starts at the fork point. Commits that no review saw then belong to the new piece. The start is set once, when the piece starts, and a later pass never moves it. A piece that had already started before you update keeps its start. Update the plugin to get this; nothing else to do.
+
 ## 0.28.8 — 2026-12-04
 
 **A "does not hold" on a Done piece that a later piece follows now asks only whether you accept the risk, and on a Team only the owner key adds or removes a seat that signs off.**

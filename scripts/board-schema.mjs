@@ -384,7 +384,7 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [] 
  * The record's copies are rewritten from the store, so editing or deleting a stamp changes nothing,
  * and an open piece's minutes run from its first start, unless it was parked and restarts (below). Returns the problems it found.
  */
-export function applyStamps(rec, s, now = new Date(), { head, local, securityRuns } = {}) {
+export function applyStamps(rec, s, now = new Date(), { head, local, securityRuns, startsAtHead } = {}) {
   const out = [];
   const at = now.toISOString();
   const fresh = s.opened_at == null;
@@ -476,6 +476,12 @@ export function applyStamps(rec, s, now = new Date(), { head, local, securityRun
       if (q.n === p.n || !sq?.end_head || !(ended <= begun) || ended <= latest) continue;
       latest = ended;
       prev = sq;
+    }
+    // An earlier end off this piece's history (squash-merged) whose open pieces all hold at this head:
+    // the piece starts at its head, with the session files as they are now (board-security.mjs startsAtOwnHead).
+    if (!st.from_head && prev?.end_head && startsAtHead?.(p.n, prev.end_head, st.head)) {
+      st.from_head = st.head;
+      if (local) st.from_local = local;
     }
     // Copied the same way, from the same piece, and never recomputed (from_local, beside from_head).
     if (!st.from_head) st.from_head = prev?.end_head ?? s.opened_head;
