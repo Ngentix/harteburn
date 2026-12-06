@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.28.10 — 2026-12-05
+
+**Every refusal about a seat, a license key or a Team member now links to the Team seats help, uses plainer words, and `login` shows the service's reason so a host can't fake or reorder it.**
+
+**Every refusal about a seat, a key or a member links to the help once.** When the hosted license service refuses you, the refusal now ends with a link to the Team seats help (docs/roles.md#team-seats). That covers refusals about a missing or inactive key, a replaced key, the owner key, a device, adding or removing a member, and a key rotation. Before, only some refusals linked to it. The link appears once, never twice. `login` adds the link to a refusal that comes back as a bare status, such as "revoked".
+
+**The refusals say what to do.** If the wrong seat tries to add or remove a member, the refusal now says "only the product owner or admin seat adds a builder or a reader" (or "removes a builder or a reader"). Before, it said only the admin seat could. If you use the owner key on a call that needs the seat key, the refusal now says "that is the owner key: use the seat key". At login it still says "that is the owner key: log in with the seat key". If this machine sends a device id the service can't use, the refusal says "update HarteBurn: this device id is not usable". The Keys paragraph on the Team seats help page now explains four refusals: "revoked", "past_due", "canceled" and "this license is not active". Each means the subscription is not paid up or the key is wrong. Check the key first, then the subscription at https://harteburn.ngentix.ai/.
+
+**`login` shows the service's reason safely.** `login` now prints the service's reason without control characters or characters that change text direction, and cuts it off at 300 characters. A host you log in against can no longer make the line look like a different message, add a fake second line, or reorder the words.
+
+**A go line with a note on a second line still never counts, and the tests leave your own folder alone.** This already worked, and now a test checks it. HarteBurn's tests no longer read or write your real `~/.claude` folder.
+
+Team seats are still not active: no seat verifies until the production signing key ships, so on a Team you see these refusals only from the hosted service and from `login`. Update the plugin to get the `login` changes. The service's new wording and links reach you when the hosted license service is deployed. Cloud, and a machine with no license, are unchanged.
+
 ## 0.28.9 — 2026-12-04
 
 **A piece you start after earlier pieces were squash-merged starts where you are, and no longer reopens their Security refusals.**

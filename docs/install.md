@@ -98,7 +98,7 @@ This is Claude's own Team or Enterprise plan, not the HarteBurn Team license (be
 ```json
 {
   "extraKnownMarketplaces": {
-    "ngentix": { "source": { "source": "github", "repo": "Ngentix/harteburn", "ref": "v0.28.9" } }
+    "ngentix": { "source": { "source": "github", "repo": "Ngentix/harteburn", "ref": "v0.28.10" } }
   },
   "enabledPlugins": { "harteburn@ngentix": true }
 }
@@ -136,7 +136,7 @@ node <plugin>/scripts/login.mjs --key sy_… [--url https://…]
 node <plugin>/scripts/login.mjs --sync-here
 ```
 
-A refusal prints the service's reason: "that is the owner key: log in with the seat key", "this key is on too many devices (docs/roles.md#team-seats)" (3 devices per key in 60 minutes) or "update HarteBurn: this version sends no device id (docs/roles.md#team-seats)".
+A refusal prints the service's reason: "that is the owner key: log in with the seat key (docs/roles.md#team-seats)", "this key is on too many devices (docs/roles.md#team-seats)" (3 devices per key in 60 minutes) or "update HarteBurn: this version sends no device id (docs/roles.md#team-seats)".
 
 ## Offer it from a repo
 

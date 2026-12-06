@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, isAbsolute, join } from "node:path";
 import { refreshRules } from "./rules-fetch.mjs";
 import { licenseHome } from "./paths.mjs";
+import { SEAT_PAGE, seatRefusal } from "./seats.mjs";
 export { licenseHome };
 
 export const DEFAULT_URL = "https://harteburn.ngentix.ai";
@@ -88,7 +89,12 @@ export async function login({ key, url, home = licenseHome(), fetchImpl = global
   }
   try {
     const result = await verifyLicense({ url, key: useKey, device: deviceId(home), fetchImpl });
-    if (!result.ok) return { code: 1, message: result.body.reason || "the license is not active" };
+    // Every refusal names the Team seats page; the service links its own, a bare status ("revoked") gets it here.
+    if (!result.ok) {
+      // Shown as the service sent it, so no control character (an escape sequence, a fake second line) and at most 300 characters (Security low on df5634a).
+      const reason = String(result.body.reason || "this license is not active").replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ").slice(0, 300);
+      return { code: 1, message: reason.includes(SEAT_PAGE) ? reason : seatRefusal(reason) };
+    }
     const next = { ...saved, key: useKey, url, tier: result.body.tier, grace_until: result.body.grace_until, org_id: result.body.org_id };
     if (result.body.person) next.person = result.body.person; else delete next.person;
     if (Array.isArray(result.body.seats) && result.body.seats.length) next.seats = result.body.seats; else delete next.seats;
