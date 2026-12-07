@@ -937,7 +937,11 @@ function main(mode) {
       let moved = "";
       try {
         const common = root ? git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) : "";
-        moved = migrate(root, common || null).moved.map((m) => `HarteBurn: moved ${m}`).join("\n");
+        const m = migrate(root, common || null);
+        // A merge (D4, 2026-12-06) is said with the old folder it skipped, so the owner sees both names once.
+        const merged = m.merged || [];
+        moved = [...m.moved.map((x) => `HarteBurn: moved ${x}`), ...merged.map((x) => `HarteBurn: merged ${x}`),
+          ...(merged.length ? m.skipped.map((x) => `HarteBurn: skipped ${x}`) : [])].join("\n");
       } catch {}
       const mode = harteburnMode(root);
       let ethos = readFileSync(join(PLUGIN_ROOT, "ethos.md"), "utf8");

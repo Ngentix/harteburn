@@ -42,7 +42,7 @@ export const isRole = (who, role) => who === ROLE_PREFIX + role || who === LEGAC
 function move(from, to, out) {
   try {
     if (existsSync(to)) {
-      if (existsSync(from)) out.skipped.push(`${from}: ${to} already exists; nothing moved, nothing merged`);
+      if (existsSync(from)) out.skipped.push(`${from}: ${to} already exists; nothing moved`);
       return;
     }
     let st;
@@ -50,6 +50,33 @@ function move(from, to, out) {
     if (st.isSymbolicLink()) { out.skipped.push(`${from}: is a symbolic link; not followed, not moved`); return; }
     renameSync(from, to);
     out.moved.push(`${from} → ${to}`);
+  } catch (e) {
+    out.skipped.push(`${from}: ${e?.message || e}`);
+  }
+}
+
+/** Both state folders exist (an older plugin kept writing the old one): append to the new ledger.jsonl each
+ * line of the old one it does not hold yet, once, in the old order (hb-seats-1 D4, owner ch 2026-12-06). The old
+ * folder is never written; a link (folder or file) is never followed; only the ledger merges. Never throws. */
+function mergeLedger(fromDir, toDir, out, merged) {
+  const from = join(fromDir, "ledger.jsonl"), to = join(toDir, "ledger.jsonl");
+  try {
+    if (!existsSync(fromDir) || !existsSync(toDir)) return; // moved, or nothing old: nothing to merge
+    if (!lstatSync(fromDir).isDirectory() || !lstatSync(toDir).isDirectory()) return;
+    let st;
+    try { st = lstatSync(from); } catch { return; }
+    if (!st.isFile()) return;
+    let have = "";
+    try { if (!lstatSync(to).isFile()) return; have = readFileSync(to, "utf8"); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+    const seen = new Set(have.split("\n"));
+    const add = [];
+    for (const line of readFileSync(from, "utf8").split("\n")) {
+      if (!line.trim() || seen.has(line)) continue;
+      seen.add(line); add.push(line);
+    }
+    if (!add.length) return;
+    writeFileSync(to, (have && !have.endsWith("\n") ? "\n" : "") + add.join("\n") + "\n", { flag: "a" });
+    merged.push(`${add.length} ledger rows from ${from} → ${to}`);
   } catch (e) {
     out.skipped.push(`${from}: ${e?.message || e}`);
   }
@@ -70,6 +97,7 @@ function ignoreLines(file, out) {
 /** Move the old folders to their new names, once each: the repo's board folder, the state folder under the
  * git common dir, and (with neither home variable set) the home folder. Idempotent; never throws. */
 export function migrate(root, gitCommonDir, e = process.env) {
+  const merged = [];
   const out = { moved: [], skipped: [] };
   if (root) {
     const before = out.moved.length;
@@ -78,8 +106,12 @@ export function migrate(root, gitCommonDir, e = process.env) {
     // by the old name, the next `git add -A` would commit them (Security, piece 3). The ignore lines move too.
     if (out.moved.length > before) ignoreLines(join(root, ".gitignore"), out);
   }
-  if (gitCommonDir) move(join(gitCommonDir, LEGACY.stateDir), join(gitCommonDir, STATE_DIR), out);
+  if (gitCommonDir) {
+    move(join(gitCommonDir, LEGACY.stateDir), join(gitCommonDir, STATE_DIR), out);
+    mergeLedger(join(gitCommonDir, LEGACY.stateDir), join(gitCommonDir, STATE_DIR), out, merged);
+  }
   if (!e[HOME_ENV] && !e[LEGACY.homeEnv]) move(LEGACY.homeDir, HOME_DEFAULT, out);
+  if (merged.length) out.merged = merged;
   return out;
 }
 
