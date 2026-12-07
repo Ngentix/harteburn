@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.13 — 2026-12-07
+
+**The Done review now gets evidence for every part of a Done line, not just one note per line.**
+
+**Each part of a Done line needs its own evidence.** A Done line often promises several things, such as "installs in under a minute; names only the public repo, and refuses a bad file". `/done` starts an evidence file, and that file now has one bullet per part. Its check names each part that has no evidence yet, so the review doesn't start until every part has been looked at. An evidence file you started before updating needs those bullets too. Write the evidence on the line below each bullet.
+
+**HarteBurn is published only after its full test suite passes on that exact commit.** `scripts/suite.mjs` runs the suite and records the pass, and `scripts/publish.mjs` refuses without it. This is for HarteBurn's own releases.
+
+Update the plugin to get the new evidence check.
+
 ## 0.28.12 — 2026-12-07
 
 **Publishing HarteBurn now refuses any file that uses the product's old name, and the board no longer loses a review that ran a long command in the background.**

@@ -16,6 +16,7 @@
 //     marker counts inside a fenced code block too), and refuses an unpaired or nested marker;
 //   - commits in <dir> on top of <dir>'s own history (no parent when <dir> has none), so no object from
 //     the private history ever reaches it;
+//   - needs a full suite pass recorded on HEAD's tree (scripts/suite.mjs), where HEAD has that script;
 //   - never pushes. Pushing is the owner's act.
 // --check writes nothing: it prints the tree it would publish and every refusal (exit 1 on any).
 
@@ -23,7 +24,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { globRe } from "./globs.mjs";
-import { BOARD_DIR, LEGACY } from "./paths.mjs";
+import { BOARD_DIR, LEGACY, STATE_DIR } from "./paths.mjs";
 import { LICENSE_KEY_PREFIXES } from "./redact.mjs";
 
 /** What the public tree may hold. A new folder stays private until someone adds it here. */
@@ -264,6 +265,14 @@ export function unsafeOut(root, out) {
   return "";
 }
 
+/** Why HEAD has no suite pass, or "" (retro 2026-12-07, Change 1). A tree without scripts/suite.mjs has no suite to run. */
+function untested(root) {
+  if (!git(root, ["ls-tree", "--name-only", "--full-tree", "HEAD", "scripts/suite.mjs"]).trim()) return "";
+  let tree;
+  try { tree = JSON.parse(readFileSync(join(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim(), STATE_DIR, "suite.json"), "utf8"))?.tree; } catch {}
+  return tree === git(root, ["rev-parse", "HEAD^{tree}"]).trim() ? "" : "the full test suite has not passed on this commit: run `node scripts/suite.mjs`";
+}
+
 export function publish(root, out, { check = false } = {}) {
   const unsafe = unsafeOut(root, out);
   if (unsafe) return { code: 2, lines: [`HarteBurn publish refused: ${unsafe}. Nothing was written.`] };
@@ -277,6 +286,8 @@ export function publish(root, out, { check = false } = {}) {
     lines.push(`HarteBurn publish would write ${files.length} files:`, ...files.map((f) => `  ${f.path}`));
     return { code: 0, lines };
   }
+  const suite = untested(root);
+  if (suite) return { code: 1, lines: [`HarteBurn publish refused: ${suite}. Nothing was written.`] };
   mkdirSync(out, { recursive: true });
   if (!existsSync(join(out, ".git"))) git(out, ["init", "-q", "-b", "main"]);
   clear(out);

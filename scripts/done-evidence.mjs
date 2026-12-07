@@ -8,7 +8,8 @@
 //                                                              or each "a / b = X %" not exact to one decimal
 //
 // A section is "## D<n> · <the line's text>". It is empty while it holds only the placeholder or
-// whitespace. Lines of kind "gate" are listed too; only outcome lines (the default) are required.
+// whitespace. A line with several parts (split at ";" and ", and") gets one "- **D<n>.<k>**" bullet per part, each
+// with its own evidence (retro 2026-12-07, Change 2: "and publish refuses one" was never read). Lines of kind "gate" are listed too; only outcome lines (the default) are required.
 
 import { readFileSync, writeFileSync, existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -17,21 +18,37 @@ export const PLACEHOLDER = "_(no evidence yet: what production showed for this l
 
 const isOutcome = (d) => (d?.kind ?? "outcome") === "outcome";
 
+const flat = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
+/** A Done line's parts: split at ";" and ", and", outside backticks and closed brackets, nested ones too. */
+export function parts(text) {
+  const t = flat(text), x = (m) => "x".repeat(m.length), out = [];
+  let hidden = t.replace(/`[^`]*`/g, x), was, at = 0;
+  do { was = hidden; hidden = hidden.replace(/\([^()[\]]*\)|\[[^()[\]]*\]/g, x); } while (hidden !== was);
+  for (const m of hidden.matchAll(/;\s*(?:and\s+)?|,\s+and\s+/g)) { out.push(t.slice(at, m.index)); at = m.index + m[0].length; }
+  return [...out, t.slice(at)].map((p) => p.trim()).filter(Boolean);
+}
+
 export function skeleton(rec) {
   const lines = rec.done_when || [];
   const head = `# ${rec.id ?? "objective"} · Done evidence\n\nFacts only, no conclusions. One section per Done line; \`done-evidence.mjs check\` refuses an empty one before Product is dispatched.\n\nStage and version read: _(the running version, the environment, the clock)_\n`;
-  return head + lines.map((d, i) => `\n## D${i + 1} · ${String(d.text ?? "").replace(/\s+/g, " ").trim()}\n\n${PLACEHOLDER}\n`).join("");
+  return head + lines.map((d, i) => `\n## D${i + 1} · ${flat(d.text)}\n\n${parts(d.text).length > 1 ? parts(d.text).map((p, k) => `- **D${i + 1}.${k + 1}** ${p}\n  ${PLACEHOLDER}`).join("\n") : PLACEHOLDER}\n`).join("");
 }
 
-/** Done lines whose section is missing or empty, as "D<n>". */
+/** Done lines whose section is missing or empty, as "D<n>", and parts with no evidence, as 'D<n>.<k> ("<part>")'. */
 export function missing(rec, md) {
   const sections = new Map();
   const re = /^## D(\d+)\b[^\n]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm;
   for (const m of md.matchAll(re)) sections.set(Number(m[1]), m[2]);
   return (rec.done_when || []).flatMap((d, i) => {
     if (!isOutcome(d)) return [];
-    const body = (sections.get(i + 1) ?? "").replace(PLACEHOLDER, "").trim();
-    return body ? [] : [`D${i + 1}`];
+    const body = (sections.get(i + 1) ?? "").replaceAll(PLACEHOLDER, "").trim();
+    const ps = parts(d.text);
+    if (!body || ps.length < 2) return body ? [] : [`D${i + 1}`];
+    // What follows each part's own bullet line, up to the next part's.
+    const said = new Map(body.split(/^(?=- \*\*D\d+\.\d+\*\*)/m).map((b) => [/^- \*\*(D\d+\.\d+)\*\*/.exec(b)?.[1], b.split("\n").slice(1).join("\n").trim()]));
+    const gaps = ps.flatMap((p, k) => (said.get(`D${i + 1}.${k + 1}`) ? [] : [`D${i + 1}.${k + 1} ("${p}")`]));
+    // An untouched skeleton is one empty line, not a list of its parts.
+    return gaps.length === ps.length && said.size >= ps.length ? [`D${i + 1}`] : gaps;
   });
 }
 
