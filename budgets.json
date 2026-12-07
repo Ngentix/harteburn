@@ -21,6 +21,12 @@
      "words": 1196,
      "why": "the Architect names a local stand-in for every provider, secret and job at Ready (staff-ops-1 retro Change 2)",
      "approved": "jg 2026-11-08"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 1153,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   },
@@ -36,11 +42,17 @@
      "words": 699,
      "why": "the threat model carried under tenancy and security (rc-security piece 1)",
      "approved": "jg 2026-10-28"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 649,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   },
   "agents/security.md": {
-   "words": 630,
+   "words": 623,
    "raises": []
   },
   "agents/designer.md": {
@@ -55,6 +67,12 @@
      "words": 1296,
      "why": "the state table has a row for each negative outcome the walkthrough names, and a run reads only the piece pack (two 2026-10-28 product retros, ch ratified 2026-10-28)",
      "approved": "ch"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 1266,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   },
@@ -96,6 +114,12 @@
      "words": 1627,
      "why": "an abuse line's attack test runs in whatever holds its defence, CI or a scanner too (ngentix-ledger slice 1 retro Change 2: a bare-hex seed passed default gitleaks with no red test), run locally, never sent to a remote to trigger CI (Security L1 on 21f2155)",
      "approved": "ch (ratified the Change in the ngentix-ledger slice 1 retro)"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 1510,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   },
@@ -168,6 +192,12 @@
      "words": 1541,
      "why": "a piece is proven locally and no step waits on a deploy (connector-cloud staff-ops-1 retro Change 1)",
      "approved": "jg 2026-11-08"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 1434,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   },
@@ -193,6 +223,12 @@
      "words": 893,
      "why": "the readers of a new outcome, no deferred regression of our own diff, a new provider called live at Ready (connector-cloud FEA-CC-456 retro Changes 1-3)",
      "approved": "jg 2026-10-28 (ratified the Changes and their words)"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 812,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   },
@@ -204,6 +240,12 @@
      "words": 824,
      "why": "a Change is routed to core, project or user, and shared only after the owner reads the redacted text",
      "approved": "ch"
+    },
+    {
+     "date": "2026-12-07",
+     "words": 819,
+     "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
+     "approved": "ch 2026-12-07"
     }
    ]
   }

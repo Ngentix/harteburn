@@ -580,6 +580,37 @@ function pieceRange(root, rec, stamps, n) {
   const next = nextPiece(root, rec, stamps, n);
   return { start, end: next == null ? null : pieceStart(root, stamps.pieces[next], stamps), next };
 }
+/** Files a piece can change without being a code piece: prose, pictures and HarteBurn's own folder. Anything else is code. */
+const NOT_CODE = /^\.harteburn\/|\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|webp|ico|pdf)$|(^|\/)(LICENSE|NOTICE|\.gitignore)$/i;
+export const isCode = (f) => !NOT_CODE.test(f) || /(^|\/)(requirements[^/]*|CMakeLists)\.txt$/i.test(f);
+/**
+ * Did piece `n` change code in its range (board-schema.mjs PROVER_BEFORE_FROM)? With no repo or no commit
+ * there is no diff to judge: no. The answer is kept in the piece's stamp (`code`) for when git has lost
+ * the range's commits; a range that was never readable counts as code. Once a closed record has been
+ * rendered (`code_closed`) the answer is final: the next objective's commits are not this piece's. A piece
+ * never started is refusals()' own refusal.
+ */
+export function codeChanged(root, rec, stamps, n) {
+  try {
+    git(root, ["rev-parse", "--git-dir"], { raw: true });
+  } catch {
+    return false;
+  }
+  const st = stamps?.pieces?.[n];
+  if (!st?.started_at) return false;
+  const closed = rec.status === "closed";
+  if (closed && st.code_closed) return st.code ?? true;
+  try {
+    if (!headOf(root)) return false;
+    const { start, end } = pieceRange(root, rec, stamps, n);
+    st.code = changedIn(root, start, end, [{ test: isCode }]).length > 0;
+    if (closed) st.code_closed = true;
+    else delete st.code_closed;
+    return st.code;
+  } catch {
+    return st.code ?? true;
+  }
+}
 /** A piece's stamped start commits (`head`, `from_head`) that git no longer has: rewritten or pruned. */
 // Asked of git each time, never exactCommit's cache: a commit seen earlier in this process may be gone now.
 const lostStamps = (root, st) => [st?.head, st?.from_head].filter((x) => x != null && !(FULL.test(String(x)) && commitOf(root, x) === x));

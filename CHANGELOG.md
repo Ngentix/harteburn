@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.28.14 — 2026-12-07
+
+**The board now refuses a done piece that changed code if no Prover run came before it, unless the owner skipped that run, with a date.**
+
+**A code piece needs its Prover run before the build.** This applies to board records opened from 2026-12-08 (the opened date the board first saw); older records are unchanged. Run `/prove before` ahead of each build. `/prove` now describes that run "Before: piece 3", and one run can cover several pieces ("Before: pieces 3 and 4", "Before: pieces 1-3"). The description must start with "Before" and name the piece. The board checks that the run was sent before the piece ended, not before its first commit. If the run happened under another description, put "Before: piece 3" in that run's `purpose`.
+
+**To go without it, the owner's call goes on the piece.** Write `"prover_before": "skipped: <owner>, 2026-12-09"`, with the owner's name and the date; a reason may follow. Without both a name and a date it doesn't count. The board shows the skip on the piece's line.
+
+**What counts as code.** Every changed file does, including SVG, JSON, YAML, HTML, CSS, `requirements*.txt` and `CMakeLists.txt`, except:
+- prose: `.md`, `.markdown`, `.rst`, `.adoc` and any other `.txt`;
+- pictures and PDFs: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.pdf`;
+- `LICENSE`, `NOTICE`, `.gitignore`, and anything in the top-level `.harteburn/` folder.
+
+Files git ignores don't count. A folder with no git, or with no commit yet, is not held. Until another piece starts after a done piece ended, or the record closes, later commits and uncommitted or untracked files also count toward it. If git can no longer read a piece's commits, the board keeps its last answer; with none, the piece counts as code.
+
+**Shorter instructions for the agents.** Several agent and skill files lost repeated wording. The Prover's verdict no longer states the minutes it used.
+
+Update the plugin to get the new rule. For a record opened from 2026-12-08, run `/prove before` ahead of each code piece, or record the owner's skip.
+
 ## 0.28.13 — 2026-12-07
 
 **The Done review now gets evidence for every part of a Done line, not just one note per line.**

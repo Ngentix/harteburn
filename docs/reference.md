@@ -186,6 +186,15 @@ When the repo has no `.harteburn/board.url`, `/frame` creates the live checklist
   "vscode.markdown.preview.editor"}`, so the board opens as a live preview in VS Code (the
   session hook opens it at every start).
 
+**A code piece needs its Prover run before the build** (records opened from 2026-12-08). The board refuses a done
+piece that changed code unless `runs` has a Prover run, dispatched before the piece ended, whose purpose starts
+"Before" and names the piece ("Before: piece 3", "Before: pieces 3 and 4"). To go without, the owner's dated call
+goes on the piece, which shows it: `"prover_before": "skipped: <owner, YYYY-MM-DD>"`. Every changed file counts as
+code (SVG too) except prose (`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`), `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
+`.ico`, `.pdf`, `LICENSE`, `NOTICE`, `.gitignore` and `.harteburn/`; `requirements*.txt` and `CMakeLists.txt` are
+code. A piece's files are its commits; while no later piece has started after it ended, also later commits and
+uncommitted or untracked files, until the record closes. Files git ignores don't count. A folder with no git, or no commit yet, is not held.
+
 What the board refuses, each with its reason, is in `normalize()`, `refusals()` and `applyStamps()`
 in `scripts/board-schema.mjs`, and `openRecordPointer()` and the unreadable or untitled record in
 `scripts/board-md.mjs`. The board keeps its own stamps (N, each piece's start and finish, the opened

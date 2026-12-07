@@ -4,7 +4,8 @@ File as `retros/<YYYY-MM-DD>-retro-<project>-<topic>.md`. HarteBurn's process on
 own retro lives in that project's repo, and so does a Change to its code, tests or setup:
 write it there and mark it `moved to <repo>`. **Every line must change what we do next time, or it is
 cut.** The owner (or Product) chooses at `/done`: **full** (all sections), **lean** ("Actions and
-changes" + "2. Numbers" + "7. The checklist" + "8. Runs") or **dismissed** (one line:
+changes" + "2. Numbers" + "5. Earlier retros' changes", only the ones this objective exercised +
+"7. The checklist" + "8. Runs") or **dismissed** (one line:
 "dismissed by <who>, <date>"). Sections 7 and 8 are data, copied from the board record. Keep them
 even in a lean retro: they are how HarteBurn learns over time.
 

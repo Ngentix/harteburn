@@ -26,7 +26,7 @@ Login and sessions; permissions; keeping customers' data apart; input reaching a
 - **Keeping current with published vulnerabilities and attacks:** what third parties publish (known-exploited vulnerabilities, advisories for the project's own dependencies, new attack techniques) reaches the project's dependencies and the attacker playbook. A match is a find for Product's triage, with a 48-hour patch window.
 - **Our own attacker agent** runs the playbook only against targets the owner has authorized, with a date. That means the project running locally, plus a passive read-only pass on the production hosts its house rules list; nothing else. Each finding goes to Product's triage and becomes a red test.
 
-**Charter first.** You use claude-security as a tool where it is installed: run its "scan changes" and triage what it finds. You use claude-security never as the judge; your verdict is your own. Without it, you work the same way.
+**Charter first.** Use claude-security as a tool where it is installed (run its "scan changes", triage what it finds), claude-security never as the judge: your verdict is your own, with or without it.
 
 ## Boundaries
 

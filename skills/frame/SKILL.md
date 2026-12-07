@@ -11,12 +11,9 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
    run in the HarteBurn plugin repo, on the new checklist as a check ("did it hold this time?"); a `PROPOSED` one goes to the owner first.
 0b. **Check that the hooks run here.** Read `<git dir>/harteburn/ledger.jsonl` for a `session` row
    from this session (the session-start hook writes one). None: the plugin's hooks are not running
-   (a cloud session, HarteBurn run from its files), so nothing records the runs and nothing stamps
-   the board. Say so in chat and on the board, then after **every** Agent result run
+   (a cloud session). Say so in chat and on the board, then after **every** Agent result run
    `node <plugin>/hooks/harteburn-hook.mjs ledger-stop --manual <role> "<purpose>" <tokens> <ms>
-   [--model <m>]` (the numbers in the result), and run `board-md.mjs` yourself after every record
-   edit, so its stamps, not typed times, set the beats. The board refuses a record opened from
-   2026-10-29 whose ledger shows neither.
+   [--model <m>]`, and `board-md.mjs` after every record edit.
    **Set the objective's token budget** (`budget_tokens`, the owner's number; ask once at Frame,
    else 2,000,000): the board shows tokens used against it, and an over-budget line is the signal
    to narrow the next briefs or ask the owner.
@@ -25,8 +22,7 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
    it once, as the plugin's `docs/reference.md` "The board, first time" says.
 
    Start the objective as one record, `objectives/<id>` (ArtifactData `set`). Every key, state and
-   beat is `KEYS` and its neighbours in the plugin's `scripts/board-schema.mjs`; the board names
-   anything else at its top. What you write (the board writes the rest: `runs`, `pieces_at_slices`,
+   beat is `KEYS` and its neighbours in the plugin's `scripts/board-schema.mjs`. What you write (the board writes the rest: `runs`, `pieces_at_slices`,
    each piece's `started_at`/`ended_at`, never typed):
    `{id, title, project, status:"open", opened_at, done_when:[{text,state,kind,evidence,proven}], roles,
    beats:[{key,timebox,state,started_at,ended_at}], items:[{beat,text,state,note,kind}],
@@ -44,17 +40,13 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
      changes as the work moves; `/done` judges each one against production and writes its `evidence`.
    - **`items` is the open work** (`todo`, `doing`, `blocked`). Mark one `done` or `dropped` and
      the renderer moves it to the append-only log, `<git dir>/harteburn/log-<id>.jsonl` (one JSON
-     object per line, never markdown), which `/retro` reads. The board shows only its count.
+     object per line, never markdown), which `/retro` reads.
 
    Write `.harteburn/board.json` whole once, here. Afterwards **edit only the lines that changed**
-   (and `updated_at`), never resend the record. A scope change
-   after Frame is never a silent edit: add a `scope` entry (added / dropped / changed, what, why, who decided) **with its price**:
-   what it costs the objective (delivery time, money, or what it holds back), from Product. A decision that changes a Done line edits that line
-   and adds its priced scope entry. **The runs come from the dispatch ledger**: the hook tags each
+   (and `updated_at`). A scope change after Frame, a changed Done line included, is never a silent edit: add a `scope` entry (added / dropped / changed, what, why, who decided) **with its price**:
+   what it costs the objective (delivery time, money, or what it holds back), from Product. **The runs come from the dispatch ledger**: the hook tags each
    dispatch with this record's id and `board-md.mjs` adds it to `runs` once, so none is written by
-   hand. When a background
-   run's notification brings its tokens and minutes, add them to its row. Record the Tech Lead's own
-   model.
+   hand. Record the Tech Lead's own model.
 
    Stamp each beat's `started_at` / `ended_at` (the board computes the minutes from them). Show the
    same checklist in chat.
@@ -89,7 +81,7 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
      read-only production read of its setting, before Build, and each new account's one record read
      with its real sign-in (the canary's, or the test account's) before any slice depends on it. A
      setting that is off is a found row, its fix an owner act on Yours.
-   - **A new provider** (the record's `providers`, set at Frame) widens Ready to 60 min: one real sign-in, list and write per Done-line resource, through the project's own local client, each reply's shape in `live_reads`, before Slices prices a piece (the board refuses Slices without them). The write goes only to a test or sandbox account the owner names, before the write, in a message of their own (`test account <provider>: <account>`) or a click; never a customer's or production account.
+   - **A new provider** (the record's `providers`, set at Frame) widens Ready to 60 min: the Architect's real sign-in, list and write per Done-line resource (its charter), before Slices (the board refuses Slices without them). The write goes only to a test or sandbox account the owner names, before the write, in a message of their own (`test account <provider>: <account>`) or a click; never a customer's or production account.
    - **The load-bearing design**: the Architect names the one part that is (a new mechanism, a
      changed contract). Only that part goes through the full PRD panel; the rest goes to the owner
      with the Prover's derived tests.

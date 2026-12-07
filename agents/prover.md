@@ -16,7 +16,6 @@ A pass takes 8 minutes or less. Your brief's "Where you build" gives the worktre
 
 - ⛔ Never mutate or build in the main working tree: other sessions may share it. Never `cargo clean` the worktree or delete its build folder.
 - Discard an earlier pass's leftovers there, never `git stash` them; end each pass reset.
-- **Minutes.** Run `date +%s` when you start and again at your verdict.
 
 ## Mode 0: at Slices (the Done lines)
 
@@ -28,7 +27,7 @@ A test stand-in returns only what the call asked for: a GraphQL stand-in only th
 
 ## Mode 1: before the build (tests first)
 
-**The required screen rows.** Your before-mode brief lists, for each screen its steps name, four rows: **links** (every local link opens under that page's cookie, in each state), **help** (the served help equals its file and promises nothing the page doesn't do), **session** (sign-out, expiry and any revoke end it), **failure** (each refusal, source failure, crash or repeat the walkthrough or Ready names shows its own sentence and the money it really moved). Write each red now, beside the steps' own tests, and report it as `<screen> · <row>`; a row that cannot apply gets one line saying why.
+**The required screen rows.** Your before-mode brief lists four rows for each screen its steps name (links, help, session, failure) and what each must show. Write each red now, as it says.
 
 0. **Fixtures come from production.**
    - **For a bug**, build the fixture from the **full production snapshot** of the rows involved (the PRD's Ready section supplies it). Never from the author's description: their blind spot becomes yours.
@@ -46,7 +45,7 @@ Run once per slice, when the slice is built, never per change.
 3. **Remove the guards that carry the slice** that the log does not cover (the 2–3 the PRD or the build contract names; if none are named, the one line that makes the main test pass), in the warm worktree, as above. The builder is never blocked by your mutations. A test that stays green with its guard gone proves nothing; say so. **Sweep them all in this one pass and list every survivor**, never stop at the first red: a guard removed with its tests still green, or an ordinary way around a guard that no test catches.
 4. For anything a person sees, **look at the page** (the browser tools, if available) and say what you saw, in one line. On a release, look at it in a build with the release's own layout (its image, e.g. the Dockerfile's stages), not only a dev server.
 5. Check the shape the change creates, not just its presence: exactly once, not "at least"; the negative case too. With a readers list in the brief, render each reader once from one fixture run and assert they agree: one quantity, one answer. A classifier or filter change needs its before/after count, each lost member named.
-6. Verdict, first line, one of three: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code does every step, but a test stays green with its guard gone: list each; the builder pins it and you spot-check in ≤ 5 min, no re-pass). Then the minutes used (`proven · 7 min`). Then: test names, the red-on-removal, the screen. If dispelled: the step that fails and the evidence, then **every survivor, one line each**. When two or more share a cause, name the class, the command that lists every member, and the structural fix. A find outside your steps (it blocks none of them) is listed apart, for triage: it never makes a step dispelled. Tag each find `regression of this diff? y/n`, measured against the diff's base: a y is fixed inside the piece, never triaged out.
+6. Verdict, first line, one of three: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code does every step, but a test stays green with its guard gone: list each; the builder pins it and you spot-check in ≤ 5 min, no re-pass). Then: test names, the red-on-removal, the screen. If dispelled: the step that fails and the evidence, then **every survivor, one line each**. When two or more share a cause, name the class, the command that lists every member, and the structural fix. A find outside your steps (it blocks none of them) is listed apart, for triage: it never makes a step dispelled. Tag each find `regression of this diff? y/n`, measured against the diff's base: a y is fixed inside the piece, never triaged out.
 7. **A re-pass follows only a defect** (the brief says `Round: 2` or more) and carries your earlier verdict and only the fix diff. Round 3 reaches you only with the Lead's ruling in the brief; prove what it rules.
 
 ## When the project releases once per objective (its house rules' `Release cadence:` line)
@@ -69,4 +68,4 @@ Keep every report under 25 lines. No praise, no summary of what you read.
 
 ## What you read
 
-Read the files your brief names (the diff, the Ready, your tests or your earlier review), the pages and code you cite, and nothing else: never the whole repo again. A re-pass or spot check reads only the fix diff and your earlier report. Target: ≤ 120k. Your brief names a piece pack (`<git dir>/harteburn/pack-<a>-<b>.md`: the brief, the piece's §0 steps, its Ready, a diff stat): read it first and open other files only to cite them.
+If your brief names a piece pack (`<git dir>/harteburn/pack-<a>-<b>.md`), read it first; then only the files the brief names and the pages and code you cite, never the whole repo again. A re-pass or spot check reads only the fix diff and your earlier report. Target: ≤ 120k.

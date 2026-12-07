@@ -14,7 +14,7 @@ Run `node scripts/brief-stamp.mjs --list-rules` first. It prints every rule line
 
 ## Output 1: `docs/architecture/BRIEF.md`
 
-Hard limit **48,000 characters** including everything (within five hook parts of 10,000 less their heads); it is sent in up to five parts of about 9,700, the fewest the length needs; each part ends at a `## ` heading where the room allows, else at a line break; keep one rule per line, and below about 28,000 characters no rule is split (nearer the limit a part may end mid-rule, losing nothing). Size is not a cost to minimise: **never drop a real rule for space**. Drop only what is not a rule.
+Hard limit **48,000 characters** including everything. It is sent in parts of about 9,700 that end at a `## ` heading or a line break, so keep one rule per line. Size is not a cost to minimise: **never drop a real rule for space**. Drop only what is not a rule.
 
 Shape:
 1. One line: what the product is and the one-sentence mental model.

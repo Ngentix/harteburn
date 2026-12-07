@@ -139,7 +139,7 @@ function pieceEl(p, frozen){
   return el("div",{class:"item"+(st==="dropped"?" dropped":"")+(st==="doing"?" doing":"")},
     el("span",{class:"st s-"+st}, STATE_WORD[st]||st),
     el("div",{class:"text"}, `${p.n}. `, p.text, st==="doing" ? el("b",{class:"here-mark"}," ← here") : null,
-      el("div",{class:"note"}, `Check: ${p.check || "none"} · ${used} of ${p.timebox ?? "?"} min${over} · price ${p.price ?? "?"} min${added}${p.owner_call ? " · owner: " + p.owner_call : ""}${p.holds_back ? " · holds back " + p.holds_back : ""}`),
+      el("div",{class:"note"}, `Check: ${p.check || "none"} · ${used} of ${p.timebox ?? "?"} min${over} · price ${p.price ?? "?"} min${added}${p.owner_call ? " · owner: " + p.owner_call : ""}${p.prover_before ? " · Prover before: " + p.prover_before : ""}${p.holds_back ? " · holds back " + p.holds_back : ""}`),
       p.note ? el("div",{class:"note"}, p.note) : null));
 }
 function render(){

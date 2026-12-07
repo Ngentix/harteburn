@@ -58,7 +58,7 @@ There is no Engineer agent. The owner decided on 2026-10-14 that the Tech Lead b
    - It checks exact shapes, such as "exactly once", not "at least", and the negative case.
 3. **On a PRD panel.** It attacks testability: pass bars that cannot fail, expected results an agent satisfies by saying so, unmeasured "measured" claims, steps with nothing observable. It then derives the test list from the walkthrough.
 
-**Verdict:** the first line is **proven** or **dispelled**, with the minutes used; the form is the charter's Mode 2, step 6 ([`agents/prover.md`](../agents/prover.md)), which on a dispel lists every survivor.
+**Verdict:** the first line is **proven** or **dispelled**; the form is the charter's Mode 2, step 6 ([`agents/prover.md`](../agents/prover.md)), which on a dispel lists every survivor.
 
 **Wins on:** whether something is done and testable.
 

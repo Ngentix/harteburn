@@ -64,7 +64,9 @@ export const KEYS = {
   // `screens` [{name, fidelity}] (the Designer's verdict per visible screen at Done) (jg 2026-10-27).
   piece: ["n", "text", "check", "price", "timebox", "state", "started_at", "ended_at", "go", "owner_call", "note", "kind", "replans", "design", "mockup", "screens",
     // `holds_back`: a piece added after Slices says what it delays and by how long ("<what> by ~N h").
-    "holds_back"],
+    "holds_back",
+    // `prover_before` "skipped: <owner, YYYY-MM-DD>": the owner's dated call to build a code piece with no Prover run before it.
+    "prover_before"],
   // `replans`: [{at: "<who> YYYY-MM-DD", timebox, why}], a beat's new timebox once it runs past 2×
   // (retro 2026-10-28, jg ratified Change 1).
   beat: ["key", "timebox", "used", "state", "started_at", "ended_at", "replans"],
@@ -119,6 +121,21 @@ export const LIVE_RULES_FROM = "2026-10-31";
 export const TOLD_RULES_FROM = "2026-11-08";
 export const isFind = (i) => i?.kind === "found" || /^\s*found\s*:/i.test(String(i?.text || ""));
 export const untold = (i) => isFind(i) && OPEN.includes(i?.state) && !String(i?.told || "").trim();
+/** Records opened from this date: a code piece is done only with a Prover run whose purpose starts
+ * "Before" and names the piece, dispatched before the piece ended, or with the owner's dated skip
+ * (`prover_before`). Retro 2026-11-19, jg ratified Change 3: a product's colour fix (piece 11) skipped
+ * that run, and the builder's own guard let 10 of 12 spellings through. */
+export const PROVER_BEFORE_FROM = "2026-12-08";
+const PROVER_SKIPPED = /^skipped\s*:\s*[^\s\d,][^,]*?,?\s+\d{4}-\d{2}-\d{2}\b/i;
+/** Does a run's purpose start "Before" and name piece `n`? "Before: piece 3", "before: pieces 2, 3 and 5", "Before: pieces 1-3". */
+export function beforePiece(purpose, n) {
+  const m = /^\s*before\b.*?\b(?:piece\s+(\d+)\b|pieces\s+(\d+(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*|[-–]\s*)\d+)*))/i.exec(String(purpose ?? ""));
+  if (!m) return false;
+  return (m[1] ?? m[2]).split(/,|and|&/).some((part) => {
+    const [from, to = from] = part.split(/[-–]/).map(Number);
+    return part.trim() !== "" && n >= from && n <= to;
+  });
+}
 export const READY_PROVIDER_MIN = 60;
 export const LIVE_CALLS = ["sign-in", "list", "write"];
 const HOLDS_BACK = /\S.*\bby ~\d+(\.\d+)?\s*h\b/;
@@ -179,8 +196,9 @@ const PROVEN = new RegExp(`^(${PROVEN_WHERE.join("|")})\\s*:\\s*\\S`, "i");
 /**
  * What the board refuses, one sentence each, on a normalized record. board-md.mjs shows them at the
  * board's top and exits 1, so the Tech Lead's own command fails until the record is put right.
+ * `code(n)`: did piece n change code (board-security.mjs codeChanged)? Without it, every piece counts.
  */
-export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [] } = {}) {
+export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [], code = () => true } = {}) {
   const out = [];
   if (!rec?.title) return out;
   const openedDay = String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10);
@@ -355,6 +373,14 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [] 
       for (const p of pieces) if (p.n > n && !HOLDS_BACK.test(String(p.holds_back || ""))) out.push(`Piece ${p.n} was added after Slices: say what it holds back and by how long, for the owner ("holds_back": "<what> by ~<n> h")`);
     }
   }
+  if (openedDay >= PROVER_BEFORE_FROM) {
+    for (const p of pieces) {
+      if (p.state !== "done" || PROVER_SKIPPED.test(String(p.prover_before ?? "").trim()) || !code(p.n)) continue;
+      const ended = Date.parse(String(p.ended_at ?? "")) || now;
+      if ((rec.runs || []).some((r) => r?.role === "prover" && beforePiece(r.purpose, p.n) && Date.parse(String(r.at ?? "")) <= ended)) continue;
+      out.push(`Piece ${p.n} changed code and is done with no Prover run before it: run \`/prove before\` ahead of each build, described "Before: piece ${p.n}" (if it ran, put that in the run's "purpose"); to go without, the owner's call is "prover_before": "skipped: <owner, YYYY-MM-DD>" on the piece`);
+    }
+  }
   // A run is the ledger's, never typed (Lead close-out, 2026-10-21): a typed run sits beside the
   // ledger's copy of the same dispatch and is counted twice; 0.14.0's /frame told the Tech Lead to type them.
   const seen = new Set();
@@ -454,6 +480,8 @@ export function applyStamps(rec, s, now = new Date(), { head, local, securityRun
       delete st.ended_at;
       delete st.end_head;
       delete st.end_local;
+      delete st.code;
+      delete st.code_closed;
       delete st.security; // a reopened piece needs a fresh verdict; a refusal it saw stays (securityCheck drops it once the code changes)
     }
     if (st.started_at) p.started_at = st.started_at;

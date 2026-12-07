@@ -14,7 +14,7 @@ they say full**). Why each rule exists: `docs/history.md`.
   what it would change (Problem · Cause · Change · How we'd know). Keep a section per role in its own
   words; answer each owner's point with where roles agree and differ; merge the proposals into ≤ 3
   Changes, naming each disagreement and how it was merged; keep the role files beside the retro;
-- **lean**: only "Actions and changes" plus "2. Numbers";
+- **lean**: the template's lean sections;
 - **dismissed**: a one-line file `retros/<date>-retro-<project>-<topic>.md` saying "dismissed by
   <who>, <date>".
 

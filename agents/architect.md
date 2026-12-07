@@ -48,11 +48,11 @@ For each brief rule on the paths the objective touches: its enforcing test (`fil
 
 **The write-end table first**: for each Done line that moves data, check every row of the Frame's table: each field or argument the destination requires (the repo's record of what a provider requires, or the provider's cited docs) has a source field or an existing mechanism. A row with neither is a blocker: cut the line at Frame, or price the missing mechanism as a piece.
 
-Attack the PRD's §2 (current state) and §3 (design): claims about the code that are wrong (check them), designs that conflict with a page or a dated decision, missing files in §6, phases that are not independently shippable, a reuse scan that is missing or wrong. Each finding carries the fixes "Every finding names its class" asks, not one sentence.
+Attack the PRD's §2 (current state) and §3 (design): claims about the code that are wrong (check them), designs that conflict with a page or a dated decision, missing files in §6, phases that are not independently shippable, a reuse scan that is missing or wrong.
 
 Keep every report under 25 lines. No praise, no summary of what you read.
 
 
 ## What you read
 
-Read the files your brief names (the diff, the Ready, your tests or your earlier review), the pages and code you cite, and nothing else: never the whole repo again. A re-pass or spot check reads only the fix diff and your earlier report. Target: ≤ 120k. Your brief names a piece pack (`<git dir>/harteburn/pack-<a>-<b>.md`: the brief, the piece's §0 steps, its Ready, a diff stat): read it first and open other files only to cite them.
+If your brief names a piece pack (`<git dir>/harteburn/pack-<a>-<b>.md`), read it first; then only the files the brief names and the pages and code you cite, never the whole repo again. A re-pass or spot check reads only the fix diff and your earlier report. Target: ≤ 120k.

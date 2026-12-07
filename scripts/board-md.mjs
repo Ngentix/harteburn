@@ -22,8 +22,8 @@ import { join, isAbsolute, relative, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMinutes, currentTimebox, assignIds, slugOf, refusals, runsFromLedger, applyStamps, heldToRules, LIVE_RULES_FROM, deferredRegression, triageRefusals } from "./board-schema.mjs";
-import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity, startsAtOwnHead } from "./board-security.mjs";
+import { BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMinutes, currentTimebox, assignIds, slugOf, refusals, runsFromLedger, applyStamps, heldToRules, LIVE_RULES_FROM, deferredRegression, triageRefusals, PROVER_BEFORE_FROM } from "./board-schema.mjs";
+import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity, startsAtOwnHead, codeChanged } from "./board-security.mjs";
 import { seatGate } from "./seat-gate.mjs";
 import { homeFlag } from "./login.mjs";
 import { boardDir, readBoardFile, readNoFollow, stateDir, writeBoardFile, writeNoFollow } from "./paths.mjs";
@@ -69,7 +69,7 @@ const pieceLine = (p, frozen, now, security, signoff) => {
   const used = beatMinutes(p, now);
   const over = p.timebox && used > 2 * p.timebox ? " ⚠ over 2×" : p.timebox && used > p.timebox ? " over" : "";
   const added = typeof frozen === "number" && p.n > frozen ? ` · added after Slices: ${p.go || "⚠ no go"}` : "";
-  const call = (p.owner_call ? ` · owner: ${p.owner_call}` : "") + (p.holds_back ? ` · holds back ${p.holds_back}` : "");
+  const call = (p.owner_call ? ` · owner: ${p.owner_call}` : "") + (p.prover_before ? ` · Prover before: ${p.prover_before}` : "") + (p.holds_back ? ` · holds back ${p.holds_back}` : "");
   // Design and screens on their own line, one screen per line: a reason with commas stays readable
   // and the piece's own line stays short (RC-DESIGNER consult, 2026-10-27).
   const link = String(p.mockup || "").replace(/(https?:\/\/\S+?)([.,;:)]*)(?=\s|$)/, "[mockup]($1)$2");
@@ -317,6 +317,10 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   const seats = seatGate(root, record, stamps, ledger, { now: now.getTime(), ...(home && { home }) });
   // A done piece that changed a security-domain path needs a Security verdict (rc-security piece 3).
   const security = securityCheck(root, record, stamps, seats.ledger, { local });
+  // Which done pieces changed code: each needs its Prover run before the build (board-schema.mjs refusals).
+  const code = new Set();
+  if (root && String(stamps.opened_at ?? "").slice(0, 10) >= PROVER_BEFORE_FROM)
+    for (const p of record.pieces || []) if (p.state === "done" && codeChanged(root, record, stamps, p.n)) code.add(p.n);
   if (JSON.stringify(stamps) !== was) {
     mkdirSync(dirname(stampsFile), { recursive: true });
     writeNoFollow(stampsFile, JSON.stringify(stamps, null, 1) + "\n");
@@ -352,7 +356,7 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   const triage = triageFile && String(stamps?.opened_at ?? record.opened_at ?? "").slice(0, 10) >= LIVE_RULES_FROM && existsSync(triageFile)
     ? triageRefusals(readFileSync(triageFile, "utf8")) : [];
   return {
-    record, warnings: [...warnings, ...stamped, ...refusals(record, now.getTime(), { stamps, ledger, accounts: root ? namedAccounts(root, record.id, ledger, { since: stamps?.opened_at ?? record.opened_at ?? "" }) : [] }), ...triage, ...seats.problems, ...security.problems],
+    record, warnings: [...warnings, ...stamped, ...refusals(record, now.getTime(), { stamps, ledger, code: (n) => code.has(n), accounts: root ? namedAccounts(root, record.id, ledger, { since: stamps?.opened_at ?? record.opened_at ?? "" }) : [] }), ...triage, ...seats.problems, ...security.problems],
     notes: security.notes, security: security.shown, signoff: seats.shown,
     log: { count: all.length, found: all.filter((r) => r.kind === "found").length, mistakes: all.filter((r) => r.kind === "mistake").length },
   };
