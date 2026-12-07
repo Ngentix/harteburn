@@ -74,7 +74,7 @@ On a Team license either click counts only with a verified security-owner seat; 
 
 **A stopped Security review.** A Security review the builder stopped before its verdict (Claude Code's record says killed) keeps its piece refused, like any review the board cannot read. One stopped review per piece clears when all of these hold: its own transcript shows no finding taking shape; a later full review of the piece's code says "holds"; and after that, the owner clicks Unlock on the question the refusal names. The piece's line then reads `security: review <id> stopped by the builder <time>; owner unlocked <time>`. A second stopped review on the same piece keeps it refused: move the work to a new piece. The owner's latest answer stands, so Keep locked after Unlock locks it again, and the refusal says when they chose it.
 
-A Prover or Security run counts only when nothing but its own prompt reached it. A Monitor event, another agent's result or any other message mid-run voids it. Claude Code's notice that the run's own background command finished still counts.
+A Prover or Security run counts only when nothing but its own prompt reached it. A Monitor event, another agent's result or any other message mid-run voids it. Claude Code's notice that the run's own background command finished still counts, also when it quotes a command of several lines or shortens a long one (0.28.12).
 
 ### The push gate
 

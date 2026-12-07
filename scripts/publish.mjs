@@ -10,7 +10,7 @@
 //   - refuses symlinks and submodules on an allowed path (a link could carry private files out);
 //   - reads every file first, and writes nothing if any holds a private deny-list term
 //     (publish.config.json at the private repo's root, which is never published), a claude.ai artifact
-//     URL, or a key; each refusal names the file, the line and the reason;
+//     URL, a key, or the product's old name (see `OLD_NAME`); each refusal names the file, the line and the reason;
 //   - in every .md file, drops `<!-- private -->` … `<!-- /private -->` blocks and unwraps `<!-- public` … `-->`
 //     blocks before that scan (see `markers`; only docs/*.md, README.md and CHANGELOG.md, never a charter; a
 //     marker counts inside a fenced code block too), and refuses an unpaired or nested marker;
@@ -133,6 +133,15 @@ const denyMatcher = (t) => {
   return (text) => { const f = folded(text); return literal.test(f) || loose.test(f); };
 };
 
+/** The product's name before 0.25.0, its two words together or one space apart (hb-seats-1 D3). Built from LEGACY:
+ *  this file is published too, so it cannot spell the name. Tried on the text as written and as `folded`. */
+export const OLD_NAME = new RegExp(`${LEGACY.stateDir.slice(0, 3)} ?${LEGACY.stateDir.slice(3)}`, "i");
+const oldNameIn = (s) => OLD_NAME.test(s) || OLD_NAME.test(folded(s));
+/** The one file that may hold it: the migration reads the old names from there. */
+const OLD_NAME_FILE = "scripts/paths.mjs";
+/** Whether a `## ` heading opens a changelog section from before 0.25.0; a heading with no x.y.z version does not. */
+const beforeRename = (heading) => { const m = /^## +(\d+)\.(\d+)\.\d+(?=\s|$)/.exec(heading); return !!m && Number(m[1]) === 0 && Number(m[2]) < 25; };
+
 /** The PNG chunks a published image may hold: pixels and how to show them, never text or metadata (tEXt, zTXt,
  *  iTXt, eXIf, iCCP's named profile, tIME and any other). zTXt is compressed, so the line scan could not see a
  *  deny term in it; the icon carried its author and a Midjourney Job ID (Security on hb-seats-1, 2026-11-05, low). */
@@ -205,6 +214,7 @@ export function plan(root) {
     }
     for (const t of named((m) => m(e.path))) refusals.push(`${e.path}: its path names "${t}", a term on the private deny list`);
     for (const [why, re] of LEAKS) if (keyIn(re, e.path)) refusals.push(`${e.path}: its path holds ${why}`);
+    if (oldNameIn(e.path)) refusals.push(`${e.path}: its path holds the product's old name`);
     const body0 = git(root, ["cat-file", "blob", e.sha], { encoding: "buffer" });
     if (!BINARY.test(e.path) && !Buffer.from(body0.toString("utf8"), "utf8").equals(body0)) {
       refusals.push(`${e.path}: is not valid UTF-8 text (a text file is published only when every byte reads; a binary needs a listed extension)`);
@@ -225,12 +235,15 @@ export function plan(root) {
       lines = m.lines;
       body = Buffer.from(lines.map((l) => l.text).join("\n"), "utf8");
     }
+    let history = false; // inside a CHANGELOG.md section from before 0.25.0, which keeps the old name
     // Each line, and each line joined to the next, so a name split across a line break is still found (named at
     // the line it starts on).
     for (const [i, { text: line, n }] of lines.entries()) {
       const next = lines[i + 1]?.text ?? "";
       for (const t of named((m) => m(line) || (!m(next) && m(`${line}\n${next}`)))) refusals.push(`${e.path}:${n}: names "${t}", a term on the private deny list`);
       for (const [why, re] of LEAKS) if (keyIn(re, line)) refusals.push(`${e.path}:${n}: holds ${why}`);
+      if (e.path === "CHANGELOG.md" && /^##\s/.test(line)) history = beforeRename(line);
+      if (!history && e.path !== OLD_NAME_FILE && !BINARY.test(e.path) && oldNameIn(line)) refusals.push(`${e.path}:${n}: holds the product's old name (only ${OLD_NAME_FILE} and CHANGELOG.md sections before 0.25.0 may)`);
     }
     files.push({ path: e.path, mode: e.mode, body });
   }

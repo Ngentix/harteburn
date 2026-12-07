@@ -749,15 +749,20 @@ function harnessOnly(content, prompt) {
 // answers one notice. Any other notice (a Monitor event, an agent's result, a peer's message) carries
 // someone's text, so it steers. Status and endings: every transcript on this machine, 2026-10-31.
 const BG_ENDINGS = { completed: /^completed \(exit code \d+\)$/, failed: /^failed with exit code \d+$/, killed: /^was stopped(?: after reaching its background time limit)?$/ };
+// The summary is compared whole with the one Claude Code writes for that call: every line of it, or, past 1000
+// characters, its first 500 and last 300 around a count of the rest (Claude Code 2.1.335; production 2026-12-07,
+// a run with no description was lost to it). Text over several lines may hold no raw "<", so no tag fits in it.
+const SUMMARY_MAX = 1000, SUMMARY_HEAD = 500, SUMMARY_TAIL = 300;
+const shortened = (s) => s.length <= SUMMARY_MAX ? s : `${s.slice(0, SUMMARY_HEAD)}\n\n... [${s.length - SUMMARY_HEAD - SUMMARY_TAIL} characters truncated] ...\n\n${s.slice(-SUMMARY_TAIL)}`;
 function ownBackgroundNotice(a, calls, tasks) {
   if (a?.type !== "queued_command" || a.commandMode !== "task-notification" || a.origin?.kind !== "task-notification") return false;
-  const m = /^<task-notification>\n<task-id>([a-z0-9]+)<\/task-id>\n<tool-use-id>([A-Za-z0-9_]+)<\/tool-use-id>\n<output-file>([^<\n]+)<\/output-file>\n<status>([a-z]+)<\/status>\n<summary>Background command "([^\n]*)" ([^<\n]+)<\/summary>\n<\/task-notification>$/.exec(String(a.prompt ?? ""));
+  const m = /^<task-notification>\n<task-id>([a-z0-9]+)<\/task-id>\n<tool-use-id>([A-Za-z0-9_]+)<\/tool-use-id>\n<output-file>([^<\n]+)<\/output-file>\n<status>([a-z]+)<\/status>\n<summary>(Background command "(?:[^\n]*|[^<]*)" ([^"<\n]+))<\/summary>\n<\/task-notification>$/.exec(String(a.prompt ?? ""));
   if (!m) return false;
   const [, task, tool, file, status, said, ending] = m;
   // Claude Code writes the summary HTML-escaped (production 2026-11-04: `>` as `&gt;`, `&` as `&amp;`).
-  const desc = said.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
-  const t = tasks.get(tool);
-  if (!t || t.task !== task || t.file !== file || desc !== calls.get(tool) || !Object.hasOwn(BG_ENDINGS, status) || !BG_ENDINGS[status].test(ending)) return false;
+  const summary = said.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  const t = tasks.get(tool), whole = `Background command "${calls.get(tool)}" ${ending}`;
+  if (!t || t.task !== task || t.file !== file || (summary !== whole && summary !== shortened(whole)) || !Object.hasOwn(BG_ENDINGS, status) || !BG_ENDINGS[status].test(ending)) return false;
   tasks.delete(tool);
   return true;
 }

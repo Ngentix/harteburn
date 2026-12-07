@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.12 — 2026-12-07
+
+**Publishing HarteBurn now refuses any file that uses the product's old name, and the board no longer loses a review that ran a long command in the background.**
+
+**The publish checks for the old name itself.** Before, only a test looked for it, so a publish made without running the tests could put the old name back in the public repo. Now `scripts/publish.mjs` refuses, writes nothing, and names each file and line. Two places may still hold the old name: `scripts/paths.mjs`, which needs it to move older repos to the new folders, and changelog notes from before 0.25.0.
+
+**A review that ran a long background command counts again.** When a Security or Prover review's own command finishes in the background, Claude Code tells the review so, and quotes the command. If the command ran over several lines, or was long enough for Claude Code to shorten it, the board didn't recognize the notice. It then said the review "cannot be read" and refused the piece, and a new review didn't clear that. Now the board works out the exact notice Claude Code writes for that command and accepts only that. Any other message sent to a review still voids it.
+
+Update the plugin to get the board fix. A review lost this way counts as soon as the board renders again.
+
 ## 0.28.11 — 2026-12-07
 
 **A repo that has both the old and the new state folder no longer loses the old folder's ledger rows: HarteBurn copies in the rows the new ledger is missing.**
