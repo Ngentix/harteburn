@@ -2,7 +2,7 @@
 
 The owner's settled rules for this repo. HarteBurn's own rules for every project are in `ethos.md` and `agents/`.
 
-- Personas: the owner and Hammer, each building their own products with HarteBurn on their own machine (jg 2026-10-28).
+- Personas: the owner and Hammer, each building their own products with HarteBurn on their own machine (jg 2026-10-28); a design partner's owner, who sets up their team's charter with no help from us, and a design partner's builder, who builds under it (ch 2026-12-08).
 - Release cadence: per slice: each proven piece is a version, pushed when proven (jg 2026-10-28). Nothing holds a push: the builder pushes once the board shows the piece Done (jg 2026-11-05).
 - No push gate (jg 2026-11-05): no Bash command reader, no pre-push hook, no review hold on a push. An agent may push code no review covers; the board still records every Security and Prover verdict, and its Done lock still refuses a Done piece without a Security verdict. A low Security finding never holds a piece; a holds that lists a medium, high or critical finding refuses like a does not hold.
 

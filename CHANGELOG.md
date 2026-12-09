@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.28.15 — 2026-12-09
+
+**A new help page, [Team charter](docs/team-charter.md), sets up a one-page team charter and frames your first piece under it, in about an hour, with no license.**
+
+**The charter.** `templates/charter.md` says who decides what on the team, what "done" means, and that the person who built a piece does not approve it. It says plainly that nothing enforces who approves yet: it is an agreement between people, not an audit record.
+
+**One prompt does the setup.** The page has you install the plugin, then paste one prompt. It copies the template, asks you for each blank, and adds Personas, Release cadence and a Security-domain paths table to `docs/_house-rules.md`. The table lists your dependency, package-manager, git hook, CI, container, deploy and agent instruction files by their exact paths, and the folders that hold login, permissions, payments and public endpoints. A piece that changes one of them needs a Security verdict before it is Done.
+
+**Your go is a record.** You frame your first piece, save its Done lines in `docs/first-piece.md`, and type `go piece 1:` as your whole message. After the piece, you compare the Done lines on the board with the saved ones and write match or mismatch.
+
+**Setup time comes from git.** The page times setup from the time you write down to the commit that saved `docs/first-piece.md`, with one `git show` command. It does not use the board's beat times, which Claude types.
+
+Update the plugin to get the template; the page is in the repo's `docs/` folder.
+
 ## 0.28.14 — 2026-12-07
 
 **The board now refuses a done piece that changed code if no Prover run came before it, unless the owner skipped that run, with a date.**

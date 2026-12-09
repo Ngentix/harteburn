@@ -98,7 +98,7 @@ This is Claude's own Team or Enterprise plan, not the HarteBurn Team license (be
 ```json
 {
   "extraKnownMarketplaces": {
-    "ngentix": { "source": { "source": "github", "repo": "Ngentix/harteburn", "ref": "v0.28.14" } }
+    "ngentix": { "source": { "source": "github", "repo": "Ngentix/harteburn", "ref": "v0.28.15" } }
   },
   "enabledPlugins": { "harteburn@ngentix": true }
 }
@@ -121,6 +121,10 @@ This is Claude's own Team or Enterprise plan, not the HarteBurn Team license (be
 ```
 
 Claude Code registers the marketplace and installs the plugin at the start of each member's next session. Each member still needs read access to the repo. This is also the only documented route into cloud sessions.
+
+## Next: a team charter
+
+Setting up a team as a design partner? [Team charter](team-charter.md) puts one page in your repo that says who decides what. It needs no license.
 
 ## HarteBurn license (Cloud, Team, Enterprise)
 

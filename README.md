@@ -22,6 +22,7 @@ HarteBurn gives every Claude Code session a team of independent reviewers and a 
 | [The roles](docs/roles.md) | Each role's mandate, what it reads, what it must never see, and the verdict it gives |
 | [How the team works](docs/how-the-team-works.md) | The outcomes, when each role is convened, the order of operations, who decides, the definition of done, the checklist |
 | [The architecture brief](docs/architecture-brief.md) | How a repo's architecture becomes a summary in every session, and how we prove it is faithful and current |
+| [Team charter](docs/team-charter.md) | For a design partner's owner: a one-page charter of who decides what, and a first piece framed under it. No license |
 | [Adding a product](docs/adding-a-product.md) | Bringing a new repo under HarteBurn, step by step |
 | [Retro template](retros/TEMPLATE-retro.md) | One retro per objective (a page when lean): actions first, a narrative, numbers, what was found late, each role's contribution. How HarteBurn tunes itself |
 | [Reference](docs/reference.md) | Commands, hooks, agents, scripts, files, limits, and how to change and release the plugin |
