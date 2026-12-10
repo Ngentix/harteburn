@@ -287,7 +287,29 @@ export const UNLOCK_OPTIONS = ["Unlock", "Keep locked"];
 export const UNLOCK_DESCRIPTIONS = ["Count the later review for this piece.", "The piece stays locked until you choose Unlock."];
 export const unlockQuestion = (piece, run, board) =>
   `Security review ${run} on ${board} piece ${piece} was stopped by the builder before its verdict. A later full review of the same code says "holds". Unlock piece ${piece} so that review counts?`;
-const UNLOCK_FORM = /^Security review (toolu_[A-Za-z0-9]+) on [A-Za-z0-9._-]+ piece (\d+) was stopped by the builder before its verdict\. A later full review of the same code says "holds"\. Unlock piece \2 so that review counts\?$/;
+/**
+ * The question that unlocks a stopped review from PRD-STOPPED-REVIEW on: what the stopped review wrote
+ * (`said`, its text blocks) and the record review's first line (`answer`), both escaped, never cut.
+ */
+const unlockLead = (piece, run, board) => `Security review ${run} on ${board} piece ${piece} was stopped by the builder before its verdict.`;
+export { unlockLead };
+// Anything a dialog could hide, join or turn into a link shows as an escape: what is not printable ASCII,
+// quotes, backslashes, Markdown's characters, runs of spaces, and the start of a URL.
+const hex = (c) => `\\u{${c.codePointAt(0).toString(16)}}`;
+export const dialogText = (t) => String(t)
+  .replace(/:(?=\/\/)|(?<=www)\.|[^\x20-\x7e\n]|["\\`*_{}[\]<>#|~&@]/giu, hex)
+  .replace(/ {2,}/g, (m) => `\\u{20 x${m.length}}`)
+  .replace(/\n/g, "\\n");
+export const recordQuestion = ({ piece, board, run, said = [], answer }) => [
+  unlockLead(piece, run, board),
+  said.length ? `It had written: "${dialogText(said.join("\n"))}"` : "It had written no sentences.",
+  `A later full review of piece ${piece} says "holds".`,
+  `A second Security run read everything the stopped review did. Its answer: "${dialogText(answer)}"`,
+  `Unlock piece ${piece}?`,
+].join("\n");
+// Either question, by its first sentence: the row only points, and the board reads the whole question. An
+// altered one is recorded too, so the owner's Keep locked on it counts (Security F10 on a193c05).
+const UNLOCK_FORM = /^Security review (toolu_[A-Za-z0-9_]+) on [A-Za-z0-9._-]+ piece (\d+) was stopped by the builder before its verdict\./;
 
 /**
  * The one question that accepts an open Security finding (PRD-RC-SECURITY-14, jg 2026-11-05: a click,

@@ -50,7 +50,7 @@ Charters: [`agents/`](../agents/). Roles explained: [The roles](roles.md). The r
 | SessionStart | `prepush-remove` | takes out what the push gate (removed in 0.27.0) installed, in the session's repo and every repo on `~/.claude/harteburn/held-repos` (read only from the account home): see [The push gate](#the-push-gate) |
 | git's pre-push hook, through an old shim | `pre-push` | while any old shim is left: no check; runs the repo's own `pre-push.local` with git's arguments and input, and its exit is the push's; with none, the push goes on |
 
-The modes `push` and `prepush-install` are no-ops, for a session whose hooks.json was read before 0.27.0. Every hook exits 0 on any error, except `pre-push`, which passes on the exit of the repo's own hook. A broken hook adds nothing; it never stops a session, and no hook denies a tool call. The steward never blocks, denies or fails a tool call: it prints nothing, and a failing or slow script is logged to stderr and the call goes ahead. Strings are cut at the 10,000-character limit by the hook itself, with a note, rather than silently by Claude Code.
+The modes `push` and `prepush-install` are no-ops, for a session whose hooks.json was read before 0.27.0. Every hook exits 0 on any error, except `pre-push`, which passes on the exit of the repo's own hook. A broken hook adds nothing; it never stops a session, and the only hook that denies a tool call is `design-ask`. The steward never blocks, denies or fails a tool call: it prints nothing, and a failing or slow script is logged to stderr and the call goes ahead. Strings are cut at the 10,000-character limit by the hook itself, with a note, rather than silently by Claude Code.
 
 **Ledger line:** the fields of the ledger hook's `row` (in `hooks/harteburn-hook.mjs`, mode `ledger`); a run's end (mode `ledger-stop`) adds `event: "stop"`, `agent_id`, `dispatch`, its minutes and tokens, and `transcript`, the path of the run's transcript, which the board reads a Security verdict from. Three lines the owner types, each alone as the whole message, are recorded by mode `reminder` (UserPromptSubmit) with `id`, `ts`, `session`, `transcript` and `board`. A typed accept counts only when typed before `TYPED_UNTIL` (2026-11-07T00:00Z, `scripts/board-security.mjs`); after it the owner accepts by a click (below):
 
@@ -67,12 +67,24 @@ Two questions the owner answers by a click are recorded by mode `unlock` (PostTo
 
 | Question | Row |
 |---|---|
-| `unlockQuestion(piece, run, board)` | `event: "unlock"`, `piece`, `run`, and on a license with seats, `seats` |
+| `recordQuestion({ piece, board, run, said, answer })`, or any question that starts with its first sentence (the old `unlockQuestion` does) | `event: "unlock"`, `piece`, `run`, and on a license with seats, `seats` |
 | `acceptQuestion(piece, board, finding)` | `event: "accept"`, `via: "dialog"`, `piece`, and on a license with seats, `seats`; the finding is read from the question in the transcript, never from the row |
 
 On a Team license either click counts only with a verified security-owner seat; another seat's click is taken out before the latest answer is read.
 
-**A stopped Security review.** A Security review the builder stopped before its verdict (Claude Code's record says killed) keeps its piece refused, like any review the board cannot read. One stopped review per piece clears when all of these hold: its own transcript shows no finding taking shape; a later full review of the piece's code says "holds"; and after that, the owner clicks Unlock on the question the refusal names. The piece's line then reads `security: review <id> stopped by the builder <time>; owner unlocked <time>`. A second stopped review on the same piece keeps it refused: move the work to a new piece. The owner's latest answer stands, so Keep locked after Unlock locks it again, and the refusal says when they chose it.
+**A stopped Security review.** A Security review the builder stopped before its verdict (Claude Code's record says killed) keeps its piece locked. One per piece can clear, in this order; the board's refusal names each next step and its command:
+
+1. A new full review, started after the stop, says "holds".
+2. A record review says "holds": a second `harteburn:security` run, on exactly the prompt `node <plugin>/scripts/board-security.mjs --record-prompt <run> <later run>` prints, reads every page of what the stopped review wrote and saw (`--record <run> <page>`) and checks it against the code.
+3. The owner clicks Unlock on the question `--unlock-question <board> <piece> <run> <record run>` prints. It quotes the stopped review's own sentences and the record review's answer.
+
+The piece's line then reads `security: review <id> stopped by the builder <time>; record review <id> holds; owner unlocked <time>`.
+
+- **The record review does not hold:** that stands. Fix the code, commit, and get a new full review that names it, then a new record review. The owner's Accept never stands in for it.
+- **A "holds" that skipped a page, started before the full review ended, had its context compacted or has a first line over 300 characters** counts for nothing; run another.
+- **The piece stays locked for good** when a second review on it is stopped or cannot be read (a record review counts), or when the stopped review had named a finding or handed back a report, was sent a message, was shown an image, wrote over 1,000 characters of sentences, has a record over 10 pages, or its transcript or a commit it judged is missing.
+- **The owner's latest answer stands.** Keep locked after Unlock locks the piece again, also on a question whose other text was altered.
+- A click on the older short question counts only when made before `SHORT_UNTIL` (`scripts/board-security.mjs`), under the rules of that time.
 
 A Prover or Security run counts only when nothing but its own prompt reached it. A Monitor event, another agent's result or any other message mid-run voids it. Claude Code's notice that the run's own background command finished still counts, also when it quotes a command of several lines or shortens a long one (0.28.12).
 

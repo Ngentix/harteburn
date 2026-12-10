@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.28.16 — 2026-12-10
+
+**When you stop a Security review that had already written something, you can now clear the piece without losing what that review found.**
+
+**What changed.** Before, a stopped Security review locked its piece, and the owner's Unlock click was the only way out. Now three things must come first:
+1. a fresh full Security review, begun after the stop, that says holds;
+2. a record review: a Security run that reads, page by page, everything the stopped review wrote, and says holds;
+3. the owner's Unlock click on a new question that quotes the stopped review's last words and the record review's answer.
+
+**A finding never disappears.** A record review that says "does not hold" always stands, and the owner's Accept never clears it. Stopping a record review or losing its transcript counts as a second lost review, and the piece stays locked for good. Still one stopped review per piece.
+
+**The old short question.** A click on it counts only if made before 2026-12-10 21:30 UTC.
+
+How to run it: [A stopped Security review](docs/reference.md). The three commands are `node <plugin>/scripts/board-security.mjs --record`, `--record-prompt` and `--unlock-question`.
+
 ## 0.28.15 — 2026-12-09
 
 **A new help page, [Team charter](docs/team-charter.md), sets up a one-page team charter and frames your first piece under it, in about an hour, with no license.**
