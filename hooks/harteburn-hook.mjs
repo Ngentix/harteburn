@@ -36,11 +36,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { GIT, gitEnv } from "../scripts/git-safe.mjs";
 import { SAFE_ARGS, protocolResetEnv, GIT_TIMEOUT_MS } from "../scripts/git-safe.mjs";
 import { createHash, randomBytes } from "node:crypto";
-import { join, dirname, isAbsolute } from "node:path";
+import { join, dirname, isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reminderLines } from "../scripts/steward.mjs";
 import { behindNotice } from "../scripts/rules-fetch.mjs";
-import { boardDir, env, homeDir, isRole, migrate, readBoardFile, roleOf, stateDir, STATE_DIR } from "../scripts/paths.mjs";
+import { BOARD_DIR, boardDir, env, homeDir, isRole, migrate, readBoardFile, roleOf, stateDir, STATE_DIR } from "../scripts/paths.mjs";
 import { licenseHome, licensePath, readLicense } from "../scripts/login.mjs";
 import { SEAT_PUBLIC_KEY, actorSeats, goLine } from "../scripts/seats.mjs";
 
@@ -438,10 +438,45 @@ export function sessionTree(input, projectDir) {
   return top;
 }
 
-/** `{ board: <id> }` of the open objective in `<root>/.harteburn/board.json`, or nothing. */
-export function boardId(root) {
+/** The session's working folder, set once per hook run by main(): where boardId starts its walk. */
+let sessionCwd = "";
+
+/**
+ * The folder whose `.harteburn/board.json` is the board for work in `from` (hb-ledger-swap, 2026-12-13):
+ * a project can live in a subfolder of a bigger repo, its board beside it, never at the git top. The
+ * nearest folder holding a board, walking up from `from` to `root` and never past it. A `from` in
+ * another tree of the same repo (the main checkout while `root` is a worktree) maps to the same
+ * subfolder of `root`. With no `from`, or none found, `root` itself, as before.
+ */
+export function boardHome(root, from) {
+  if (!root || !from) return root;
+  let top = root, d = from;
   try {
-    const rec = JSON.parse(readBoardFile(root, "board.json") ?? "");
+    top = realpathSync(root);
+    // A folder not made yet (or gone) starts the walk at its nearest existing parent.
+    while (!existsSync(d) && dirname(d) !== d) d = dirname(d);
+    d = realpathSync(d);
+  } catch {
+    return root;
+  }
+  const inside = (x) => x === top || x.startsWith(top.endsWith(sep) ? top : top + sep);
+  if (!inside(d)) {
+    const own = repoRoot(d);
+    if (!own) return root;
+    d = join(top, relative(realpathSync(own), d));
+    if (!inside(d)) return root;
+  }
+  for (;;) {
+    if (existsSync(join(d, BOARD_DIR, "board.json"))) return d;
+    if (d === top) return root;
+    d = dirname(d);
+  }
+}
+
+/** `{ board: <id> }` of the open objective on the board for work in `from` (boardHome), or nothing. */
+export function boardId(root, from = sessionCwd) {
+  try {
+    const rec = JSON.parse(readBoardFile(boardHome(root, from), "board.json") ?? "");
     return rec?.id && rec.status !== "closed" ? { board: String(rec.id) } : {};
   } catch {
     return {};
@@ -937,6 +972,20 @@ function emit(event, context, extra = {}) {
 }
 
 /** HarteBurn's version from its plugin.json, or "" when it cannot be read (never a failed session). */
+/** The name this copy says at session start (owner 2026-12-13): the internal version reads its own from
+ * `internal-name` at the plugin root, a file the publish step never takes, so the public tree says
+ * the public name. A malformed name (empty, over 40 characters, anything but letters, digits,
+ * spaces, dots and hyphens) is ignored. */
+export const PUBLIC_NAME = "HarteBurn";
+export function displayName(pluginRoot = PLUGIN_ROOT) {
+  try {
+    const n = readFileSync(join(pluginRoot, "internal-name"), "utf8").trim();
+    return /^[\p{L}\p{N}][\p{L}\p{N} .-]{0,39}$/u.test(n) ? n : PUBLIC_NAME;
+  } catch {
+    return PUBLIC_NAME;
+  }
+}
+
 export function pluginVersion(pluginRoot = PLUGIN_ROOT) {
   try {
     const v = JSON.parse(readFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
@@ -950,6 +999,8 @@ function main(mode) {
   const input = readStdin();
   const cwd = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
   const root = repoRoot(cwd);
+  // Where the session works: a board in a subfolder of the repo is found from here (boardHome).
+  sessionCwd = input.cwd || cwd;
 
   switch (mode) {
     case "ethos": {
@@ -967,9 +1018,11 @@ function main(mode) {
       } catch {}
       const mode = harteburnMode(root);
       let ethos = readFileSync(join(PLUGIN_ROOT, "ethos.md"), "utf8");
-      if (v) ethos = ethos.replace("HARTEBURN is on", `HARTEBURN ${v} is on`).replace('"HarteBurn on"', `"HarteBurn ${v} on"`);
+      const name = displayName();
+      const nv = `${name}${v ? " " + v : ""}`;
+      ethos = ethos.replace("HARTEBURN is on", `${nv.toUpperCase()} is on`).replace('"HarteBurn on"', `"${nv} on"`);
       if (mode === "bookends") ethos += "\n" + readFileSync(join(PLUGIN_ROOT, "bookends.md"), "utf8");
-      const fresh = ["startup", "clear"].includes(input.source) ? { systemMessage: `HarteBurn ${v ? v + " " : ""}on (${mode} mode)` } : {};
+      const fresh = ["startup", "clear"].includes(input.source) ? { systemMessage: `${nv} on (${mode} mode)` } : {};
       const notice = [behindNotice(v), moved].filter(Boolean).join("\n");
       emit("SessionStart", fitToCap(ethos + "\n" + boardLine(root) + (notice ? "\n" + notice : ""), "the HarteBurn ethos"), fresh);
       try {
@@ -1125,6 +1178,20 @@ function main(mode) {
       // PostToolUse(Edit|Write|NotebookEdit): a design written (jg ratified 2026-11-29).
       try { designWrite(input, cwd); } catch {}
       return;
+    case "prover-before": {
+      // PreToolUse(Agent). Retro 2026-12-14 (connector-cloud v114, jg ratified Change 2): two Prover runs
+      // before the build were described "Failing tests pieces …", the board counts only "Before: piece(s) N",
+      // and it refused the record 14 times. A before-the-build Prover dispatch is named so the board counts it.
+      const ti = input.tool_input || {};
+      if (!isRole(ti.subagent_type, "prover")) return;
+      const desc = String(ti.description || ""), prompt = String(ti.prompt || "");
+      const before = /\b(failing|red)\s+tests?\b|\bmode 1\b|\bbefore the build\b/i;
+      if (!before.test(desc) && !before.test(prompt)) return;
+      if (/^\s*before\b.*\bpieces?\s+\d/i.test(desc)) return;
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+        permissionDecisionReason: `HarteBurn: a Prover run before the build is described "Before: piece <n>" (or "Before: pieces 1-10"), so the board counts it; "${desc}" would leave the piece refused as having no Prover run before it. Dispatch it again with that description.` } }));
+      return;
+    }
     case "design-ask":
       // PreToolUse(AskUserQuestion): refused while this session's design has no reviewer run after it.
       try { designAsk(input, cwd); } catch {}

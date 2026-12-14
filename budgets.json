@@ -198,6 +198,12 @@
      "words": 1434,
      "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
      "approved": "ch 2026-12-07"
+    },
+    {
+     "date": "2026-12-10",
+     "words": 1451,
+     "why": "Frame splits build-and-test from go-live (retro 2026-12-10, owner ratified)",
+     "approved": "staff 2026-12-10 (ratified the Change)"
     }
    ]
   },

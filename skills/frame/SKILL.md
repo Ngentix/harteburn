@@ -36,7 +36,7 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
      never a fixed bug**. A find and its fix live in `items`. Product's Frame numbers go into its
      lines. Each outcome line's `proven` says where it is proven and how (`production:`, `canary:` or
      `stub:`, with its read); its `read_by`, `earliest` and `waits_for` follow Product's charter ("who
-     reads it, and when"). `kind`: `outcome` (default) or `gate` (shown last). Each line's state
+     reads it, and when"). `kind`: `outcome` (default) or `gate` (shown last). ⭐ A line whose proof waits on the client's switch-on goes on the go-live record (`go_live: true`). Each line's state
      changes as the work moves; `/done` judges each one against production and writes its `evidence`.
    - **`items` is the open work** (`todo`, `doing`, `blocked`). Mark one `done` or `dropped` and
      the renderer moves it to the append-only log, `<git dir>/harteburn/log-<id>.jsonl` (one JSON

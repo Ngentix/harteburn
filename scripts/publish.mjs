@@ -42,6 +42,8 @@ export const NEVER = [
   new RegExp(`^\\${LEGACY.boardDir}/`, "i"), new RegExp(`^\\${BOARD_DIR}/`, "i"), /^tests\//i, /^publish\.config\.json$/i, /(^|\/)\.env(\.|$)/i,
   // They list the hosted service's open weaknesses: a map for an attacker, not for a reader of the plugin.
   /^docs\/harteburn-security-[^/]*\.md$/i, /^docs\/triage\.md$/i,
+  // The internal version's own name (owner 2026-12-13): the public tree says its public name.
+  /^internal-name$/i,
 ];
 
 /** Content no public file may hold. The customer names come from the private config, never from here. */

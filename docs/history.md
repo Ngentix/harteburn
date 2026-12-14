@@ -126,3 +126,4 @@ files every run loads stay short (rc-steward, jg 2026-10-28). Grouped by the fil
 - **A timebox per slice; past 2×, offer the owner a cut** (retro 2026-10-21): FEA-CC-452's Build had none and ran ≈ 57 h; the cut came from the owner, "inordinately long".
 - **A started piece keeps its scope; each 2× of its price stops it** (retro 2026-10-25, jg ratified): KIT-001's piece 12 ran 2,208 of 120 min after three owner-approved items joined its card.
 - **An item that waits on an owner act is refused until a Yours line names it** (retro 2026-10-25).
+- **Build and go-live are two records** (retro 2026-12-10, owner ratified): a client objective's Done lines all waited on the client's switch-on, so Done could not pass for weeks; the board refuses such a line on a record without `go_live: true` (SPLIT_RULES_FROM).

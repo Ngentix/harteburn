@@ -41,7 +41,9 @@ export const KEYS = {
     "budget_tokens",
     // Retro 2026-10-28 (connector-cloud FEA-CC-456, jg ratified Change 3): the providers the objective
     // adds, set at Frame, and Ready's live calls to each ({provider, call, resource, shape, at}).
-    "providers", "live_reads"],
+    "providers", "live_reads",
+    // Retro 2026-12-10 (owner ratified): the go-live record.
+    "go_live"],
   // `built`: where the work stands proven before production ("stub: kits_admin 17/17"), so the line
   // reads ◐ built, not yet in production, until its own proof makes it done (jg 2026-10-22).
   // `read_by` + `earliest` (retro 2026-10-23, jg ratified): who can read the line's proof
@@ -108,6 +110,12 @@ export const WAITS_RULES_FROM = "2026-10-28";
  * ratified Change 1: beats ran past 2× with no replan in 5 retros). Its 2× stop was made informational
  * by jg 2026-11-16: the beat table shows "⚠ over 2×", never a refusal. */
 export const BEAT_RULES_FROM = "2026-10-29";
+/** Records opened from this date: Frame splits build-and-test from go-live (retro 2026-12-10,
+ * owner ratified: a client objective's Done lines all waited on the client's switch-on, so Done
+ * could not pass for weeks). Only the go-live record (`go_live: true`)
+ * holds a line whose proof waits on a client's switch-on, cut-over or go-live. */
+export const SPLIT_RULES_FROM = "2026-12-11";
+const AFTER_SWITCH_ON = /\b(switch(?:ed)?[- ]on|cut[- ]?over|go[- ]live)\b/i;
 /** Records opened from this date (retro 2026-10-28, connector-cloud FEA-CC-456, jg ratified Changes 2
  * and 3): a regression of our own diff is never deferred, nor put on the triage list; a new provider
  * widens Ready to 60 min and is called live before Slices prices it; a piece added after Slices says
@@ -255,6 +263,9 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [],
       const opened = String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10);
       if (d.earliest != null && d.earliest !== "" && !/^\d{4}-\d{2}-\d{2}/.test(String(d.earliest))) out.push(`${where}'s earliest read time is not a date ("earliest": "YYYY-MM-DD[THH:MM]")`);
       else if (d.earliest && opened >= WAITS_RULES_FROM && !String(d.waits_for || "").trim()) out.push(`${where} waits until ${d.earliest}: say what its proof waits for ("waits_for": "a day of runs"), or drop "earliest" when the proof exists at release`);
+      if (opened >= SPLIT_RULES_FROM && rec.go_live !== true && AFTER_SWITCH_ON.test(`${d.proven || ""} ${d.waits_for || ""}`)) {
+        out.push(`${where} waits on the client's switch-on: its proof belongs to the go-live record (a second record with "go_live": true); this record's Done is what we can prove ourselves (canary, snapshot, the client's preview)`);
+      }
       if (d.read_by === "owner" && !(rec.yours || []).some((y) => new RegExp(`\\bDone line ${n + 1}\\b`).test(typeof y === "string" ? y : y?.text || ""))) {
         out.push(`${where} is read by the owner: put it on Yours ("Done line ${n + 1}: <what to look at>, by <date>")`);
       }
@@ -410,7 +421,7 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [],
  * The record's copies are rewritten from the store, so editing or deleting a stamp changes nothing,
  * and an open piece's minutes run from its first start, unless it was parked and restarts (below). Returns the problems it found.
  */
-export function applyStamps(rec, s, now = new Date(), { head, local, securityRuns, startsAtHead } = {}) {
+export function applyStamps(rec, s, now = new Date(), { head, local, securityRuns, startsAtHead, dirty } = {}) {
   const out = [];
   const at = now.toISOString();
   const fresh = s.opened_at == null;
@@ -470,7 +481,17 @@ export function applyStamps(rec, s, now = new Date(), { head, local, securityRun
     if (st.started_at && st.text == null) st.text = p.text ?? "";
     const rescoped = [...(p.replans || [])].reverse().find((r) => r?.text && DATED.test(String(r?.at || "")) && r?.price > 0)?.text;
     if (rescoped && p.text === rescoped) st.text = rescoped;
-    if (FINISHED.includes(p.state)) {
+    // A done piece ends only once the project folder holds no uncommitted code (`dirty`, from
+    // board-security.mjs uncommittedCode, passed in so this stays pure): its end commit then carries its
+    // work, and the next piece starts after it. Until then it has no end, and its range runs open, over
+    // any piece started meanwhile (Architect, subfolder range, 2026-12-13: hb-ledger-swap piece 1's code
+    // landed in piece 2's range).
+    if (p.state === "done" && !st.ended_at && dirty?.length) {
+      const more = dirty.length > 5 ? ` and ${dirty.length - 5} more` : "";
+      out.push(`Piece ${p.n} is marked done with code not yet committed (${dirty.slice(0, 5).join(", ")}${more}): commit it, and the piece ends at that commit; until then it has not ended`);
+      delete st.end_head;
+      delete st.end_local;
+    } else if (FINISHED.includes(p.state)) {
       const endsNow = !st.ended_at;
       st.ended_at ||= at;
       // The commit a piece ended at: the next piece's range starts there.

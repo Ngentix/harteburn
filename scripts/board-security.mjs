@@ -459,15 +459,19 @@ function hiddenTracked(root) {
 /** Files changed since `sha` (committed or not) plus untracked files, that the globs match. Read with
  * -z, so git never quotes a path ("hooks/\303\251.mjs" matched no glob), and --no-renames, so a file
  * moved off the table shows at its old path (Security's verdict on piece 3, 2026-10-28). */
-function changedSince(root, sha, res) {
+function changedSince(root, sha, res, rel = false) {
+  // `rel`: only the project folder's files, by paths relative to it (git diff --relative), for the code
+  // range (codeChanged, uncommittedCode; Architect, subfolder range, 2026-12-13). Security keeps the whole
+  // repo: a subfolder piece that commits the repo top's .github/ is still held (Prover on the range fix).
+  const R = rel ? ["--relative"] : [];
   // Against HEAD as well as the working tree: a committed change the working tree puts back is still
   // the piece's (Prover round 4 on ff8d871).
   const files = new Set([
-    ...nul(git(root, ["diff", "--name-only", "-z", "--no-renames", "--end-of-options", sha, "HEAD"])),
-    ...nul(git(root, ["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty", "--end-of-options", sha])),
+    ...nul(git(root, ["diff", "--name-only", ...R, "-z", "--no-renames", "--end-of-options", sha, "HEAD"])),
+    ...nul(git(root, ["diff", "--name-only", ...R, "-z", "--no-renames", "--ignore-submodules=dirty", "--end-of-options", sha])),
     // And the index: a staged change whose working copy is put back is still committed next (Prover
     // round 5 on 172968a).
-    ...nul(git(root, ["diff", "--name-only", "-z", "--no-renames", "--cached", "--end-of-options", sha])),
+    ...nul(git(root, ["diff", "--name-only", ...R, "-z", "--no-renames", "--cached", "--end-of-options", sha])),
     ...nul(git(root, ["ls-files", "-z", "--others", "--exclude-standard"])),
     ...hiddenTracked(root),
   ]);
@@ -507,9 +511,9 @@ function checkoutDirty(dir, want, depth) {
 
 /** Table paths changed from `from` to `to` (a closed range), or, with no `to`, since `from` in the
  * working tree, uncommitted and untracked included (an open range: the piece still at the tip). */
-function changedIn(root, from, to, res) {
-  if (!to) return changedSince(root, from, res);
-  return nul(git(root, ["diff", "--name-only", "-z", "--no-renames", "--end-of-options", from, to])).filter((f) => res.some((re) => re.test(f)));
+function changedIn(root, from, to, res, rel = false) {
+  if (!to) return changedSince(root, from, res, rel);
+  return nul(git(root, ["diff", "--name-only", ...(rel ? ["--relative"] : []), "-z", "--no-renames", "--end-of-options", from, to])).filter((f) => res.some((re) => re.test(f)));
 }
 
 /**
@@ -634,12 +638,47 @@ export function codeChanged(root, rec, stamps, n) {
   try {
     if (!headOf(root)) return false;
     const { start, end } = pieceRange(root, rec, stamps, n);
-    st.code = changedIn(root, start, end, [{ test: isCode }]).length > 0;
+    st.code = changedIn(root, start, end, [{ test: isCode }], true).length > 0;
     if (closed) st.code_closed = true;
     else delete st.code_closed;
     return st.code;
   } catch {
     return st.code ?? true;
+  }
+}
+/**
+ * The code files the project folder holds uncommitted: edited, staged, untracked or hidden from git (the
+ * open half of changedSince, at HEAD), relative to the folder (Architect, subfolder range, 2026-12-13). A
+ * piece is not ended while any is listed (board-schema.mjs applyStamps), so its end commit carries its
+ * work and the next piece starts after it. No repo or no commit: none. A git failure lists one line
+ * saying so, so the piece stays open (fails closed).
+ */
+export function uncommittedCode(root) {
+  try {
+    git(root, ["rev-parse", "--git-dir"], { raw: true });
+  } catch {
+    return [];
+  }
+  try {
+    const head = headOf(root);
+    if (!head) return [];
+    // A committed checkout listed whole (changedSince adds it at its path) is read inside: only its own
+    // uncommitted code counts, at `<path>/<file>`, and a gitlink moved or staged in this repo counts at
+    // its path (a pointer change is code). Without the look inside, a prose edit in a checkout blocked Done.
+    const out = [];
+    for (const f of changedSince(root, head, [{ test: () => true }], true)) {
+      const sub = join(root, f);
+      if (!existsSync(join(sub, ".git"))) {
+        if (isCode(f)) out.push(f);
+        continue;
+      }
+      out.push(...uncommittedCode(sub).map((x) => `${f}/${x}`));
+      const moved = ["", "--cached"].some((c) => nul(git(root, ["diff", "--name-only", "--relative", "-z", "--ignore-submodules=dirty", ...(c ? [c] : []), "--end-of-options", head, "--", f])).length);
+      if (moved) out.push(f);
+    }
+    return [...new Set(out)].sort();
+  } catch {
+    return ["(git could not list the uncommitted files)"];
   }
 }
 /** A piece's stamped start commits (`head`, `from_head`) that git no longer has: rewritten or pruned. */

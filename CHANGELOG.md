@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.28.19 — 2026-12-14
+
+**A project that lives in a subfolder of a bigger git repo now gets its runs counted on its board, and a piece is judged only on its own code.**
+
+**What changed.**
+1. The hook tags each run with the board nearest the folder the session works in, looking upward and never past the git top. Before, it read only `<git top>/.harteburn/board.json`, so a project in a subfolder got no tagged runs, and its Prover runs never counted. The same holds for `ledger-stop --manual`.
+2. A piece marked done while the project folder holds uncommitted code is refused: "Piece n is marked done with code not yet committed (<files>)". The piece ends at the first render after the commit, so the next piece starts after its work. Before, the code committed later fell into the next piece's range, which was then held for a Prover run it never needed. Inside a committed submodule, only its own uncommitted code counts.
+3. Whether a piece changed code reads only the project folder: a commit in another folder of the repo is not its code, and the project's own `.harteburn/` files are never code. The Security check still reads the whole repo.
+4. A Prover run before the build must be described "Before: piece(s) N"; the hook refuses any other description and names the form (retro 2026-12-14, ratified).
+
+**Why.** The hb-ledger-swap objective, whose project is a subfolder of a bigger repo, could not close piece 1 or piece 2 although the work was proven and approved (2026-12-13).
+
+## 0.28.18 — 2026-12-13
+
+**An internal copy of the plugin can say its own name at session start, so it is never mistaken for the public release.**
+
+**What changed.** At session start the plugin reads its name from a file named `internal-name` at the plugin root, when there is one, and says it in the session line and the context's first words, as in "<name> 0.28.18 on (full mode)". The publish step never takes that file, so the public copy says HarteBurn, as before. A malformed name is ignored.
+
+## 0.28.17 — 2026-12-13
+
+**Building a client's work and putting it live are now two separate records, so the build can be called done without waiting on the client.**
+
+**What changed.** A record opened from 2026-12-11 that is not the go-live record (`"go_live": true`) can no longer hold a Done line whose proof waits on the client's switch-on, cut-over or go-live. The board refuses such a line and says where it belongs. The build record's Done is what the team can prove itself: the canary, a production snapshot, the client's preview. `/frame` says to open the go-live record separately. Records opened before 2026-12-11 keep their lines.
+
+**Why.** A client objective's Done lines all waited on the client's switch-on, so Done could not pass for weeks while the build itself was finished (retro 2026-12-10, owner ratified).
+
 ## 0.28.16 — 2026-12-10
 
 **When you stop a Security review that had already written something, you can now clear the piece without losing what that review found.**
