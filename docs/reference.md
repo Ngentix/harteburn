@@ -86,7 +86,7 @@ The piece's line then reads `security: review <id> stopped by the builder <time>
 - **The owner's latest answer stands.** Keep locked after Unlock locks the piece again, also on a question whose other text was altered.
 - A click on the older short question counts only when made before `SHORT_UNTIL` (`scripts/board-security.mjs`), under the rules of that time.
 
-A Prover or Security run counts only when nothing but its own prompt reached it. A Monitor event, another agent's result or any other message mid-run voids it. Claude Code's notice that the run's own background command finished still counts, also when it quotes a command of several lines or shortens a long one (0.28.12).
+A Prover or Security run counts only when nothing but its own prompt reached it, apart from the coordinator lines Claude Code forwards ahead of that prompt (exactly its shape, and restated word for word in its request; 0.28.21). A forwarded line after the prompt voids it, and so does a reminder without an id that carries a forwarded-line header (Claude Code writes those only with an id). A Monitor event, another agent's result or any other message mid-run voids it. Claude Code's notice that the run's own background command finished still counts, also when it quotes a command of several lines or shortens a long one (0.28.12).
 
 ### The push gate
 

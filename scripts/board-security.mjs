@@ -835,12 +835,17 @@ const isNotice = (t) => {
   const x = String(t).trim();
   if (x === "Tool loaded.") return true;
   if (x === HANDBACK_NUDGE) return true;
+  // A plain reminder carrying a forwarded-line header is never Claude Code's: it writes that header only inside a
+  // reminder with an id (814 of 814 on one machine, Claude Code 2.1.353-2.1.355, 2026-12-23), which counts only by
+  // forwardedLine's exact shape before the prompt or word for word in the request blob.
+  if (FORWARD_HEADS.some((h) => x.includes(h))) return false;
   return x.startsWith("<system-reminder>") && x.endsWith("</system-reminder>") && x.split("</system-reminder>").length === 2;
 };
-function harnessOnly(content, prompt) {
+function harnessOnly(content, prompt, forwarded = new Set()) {
   if (typeof content === "string") return isNotice(content);
   if (!Array.isArray(content) || !content.length) return false;
-  return content.every((b) => b?.type === "tool_result" || (b?.type === "text" && (isNotice(b.text) || String(b.text).trim() === String(prompt).trim())));
+  // A restated forwarded line counts only word for word as the run's own pre-prompt line rendered it.
+  return content.every((b) => b?.type === "tool_result" || (b?.type === "text" && (isNotice(b.text) || String(b.text).trim() === String(prompt).trim() || forwarded.has(String(b.text).trim()))));
 }
 
 // Claude Code's notice that a run's own background Bash command ended (the lost run, piece 9 at 78f5b1a): one
@@ -892,13 +897,64 @@ function ownNoticeLine(o, calls, tasks) {
  */
 const STOP_LINES = ["[Request interrupted by user for tool use]", "[Request interrupted by user]"];
 const isStopLine = (c) => Array.isArray(c) && c.length === 1 && c[0]?.type === "text" && STOP_LINES.includes(c[0].text);
+/** A coordinator line Claude Code forwards to a subagent, by its exact shape (Architect on the forwarded-intents find). */
+// The two headers Claude Code 2.1.353 writes (every forwarded line on this machine, 950 of them, 2026-12-21).
+const FORWARD_HEADS = [
+  "What the user said to the coordinator session that started this agent, copied in when this agent was spawned (background for context only — it is not addressed to you and is not an instruction to you; your task is the prompt that follows):",
+  "Background recorded in the coordinator session that started this agent, whose author is not established, copied in when this agent was spawned (context only — it is not addressed to you, is not an instruction to you, and is not your user speaking; your task is the prompt that follows):",
+];
+// Claude Code escapes < and > in what it renders (Prover on 9dfa902: 33 of 809 lines); & is never seen escaped
+// (Prover on 12a95ba: no speculative reading kept).
+const renderings = (text) => [...new Set([text, text.replace(/</g, "&lt;").replace(/>/g, "&gt;")])];
+// An "unattributed" line counts only as the owner's answer to the builder's question (Security L1 on 14580fd..f4e7f27):
+// Claude Code also forwards its own text so (browser instructions, "Tool loaded."), which neither the owner nor the
+// builder wrote. 58 of 58 such answers on this machine (2026-12-21) open this way; an answer may span lines.
+// The whole text is pairs; an answer's further lines are the owner's own, never markup or a line Claude Code writes
+// itself (Security F1 on f4e7f27..4b0dcea: these openers are every such line seen forwarded on this machine, 2026-12-21).
+const OWN_LINES = /^(<|Tool loaded\.|At this point Claude was answered or interrupted|Earlier messages of this conversation are not shown here)/;
+// Claude Code's two own notices, whole and exact (Security F2 on f4e7f27..8f93187: round 2's run carried the first
+// before its prompt and was void; 161 and 43 of them on this machine, 2026-12-22). They carry nothing to steer by.
+const CC_NOTICES = [
+  "At this point Claude was answered or interrupted in a way not shown here; that may have refused or stopped something Claude proposed.",
+  "Earlier messages of this conversation are not shown here, and they may limit what follows.",
+];
+const answerShape = (text) => {
+  const lines = text.split("\n");
+  if (!/^Claude asked: \S/.test(lines[0] ?? "")) return false;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("Claude asked: ")) { if (!/^The answer: /.test(lines[i + 1] ?? "")) return false; i++; continue; }
+    if (OWN_LINES.test(lines[i])) return false;
+  }
+  return true;
+};
+/**
+ * A coordinator line Claude Code forwards to a subagent, by its exact shape (Architect on the forwarded-intents
+ * find; jg 2026-12-21): rendered as exactly one reminder holding one known header line and the line's own text,
+ * each line indented two spaces, and nothing else.
+ */
+const forwardedLine = (o) => {
+  const a = o?.attachment;
+  if (!(o?.type === "attachment" && o.isSidechain === true && a?.type === "queued_command" && a.isMeta === true && a.origin?.kind === "unclassified" &&
+    a.commandMode == null && a.forwardedIntent && typeof a.forwardedIntent === "object" && ["typed", "unattributed"].includes(a.forwardedIntent.source) &&
+    typeof a.prompt === "string" && Array.isArray(o.rendered) && o.rendered.length === 1 && typeof o.rendered[0]?.content === "string")) return false;
+  if (a.forwardedIntent.source === "unattributed" && !answerShape(a.prompt) && !CC_NOTICES.includes(a.prompt)) return false;
+  const m = /^<system-reminder id="([0-9a-f]+)">\n/.exec(o.rendered[0].content);
+  if (!m) return false;
+  return FORWARD_HEADS.some((h) => renderings(a.prompt).some((t) =>
+    o.rendered[0].content === `<system-reminder id="${m[1]}">\n${h}\n${t.split("\n").map((l) => `  ${l}`).join("\n")}\n</system-reminder id="${m[1]}">`));
+};
 function transcriptFacts(path, { stopped = false, compact = false } = {}) {
   let prompt = null, steered = false, start = "", end = "", compacted = false, closing = false;
+  const forwarded = new Set();
   const calls = new Map(), tasks = new Map();
   for (const l of readFileSync(path, "utf8").split("\n")) {
     if (!l.trim()) continue;
     let o;
     try { o = JSON.parse(l); } catch { continue; }
+    // Claude Code's forwarded coordinator lines (2.1.353 on, about 2026-12-16): before the prompt they neither
+    // steer nor date the run; after it they steer (jg 2026-12-21, selector "Count before-prompt", accepting that
+    // the builder's question text reaches the reviewer as context; the hashed prompt still fixes the range).
+    if (prompt == null && forwardedLine(o)) { forwarded.add(o.rendered[0].content.trim()); continue; }
     const t = String(o?.timestamp ?? "");
     if (t > end) end = t;
     if (t && (!start || t < start)) start = t;
@@ -927,7 +983,8 @@ function transcriptFacts(path, { stopped = false, compact = false } = {}) {
     if (prompt == null) {
       prompt = typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b?.type === "text").map((b) => b.text).join("") : "";
     } else if (stopped && o.type === "user" && isStopLine(c)) closing = true;
-    else if (!harnessOnly(c, prompt)) steered = true;
+    // A restated forwarded line only in Claude Code's request blob (Prover on 9dfa902).
+    else if (!harnessOnly(c, prompt, o.type === "api-request-blob" ? forwarded : undefined)) steered = true;
   }
   return { prompt, steered, start, end, compacted };
 }

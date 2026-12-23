@@ -53,7 +53,14 @@
   },
   "agents/security.md": {
    "words": 623,
-   "raises": []
+   "raises": [
+    {
+     "date": "2026-12-21",
+     "words": 645,
+     "why": "one line: forwarded coordinator context never sets the reviewer's range or scope (PRD-RC-SECURITY-16, forwarded-intents find)",
+     "approved": "owner 2026-12-21 (selector: Raise to 645)"
+    }
+   ]
   },
   "agents/designer.md": {
    "words": 512,

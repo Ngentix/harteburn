@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.21 — 2026-12-23 (hotfix on 0.28.19)
+
+**Security reviews count again under Claude Code 2.1.353 and later, which copies the coordinator's recent messages ahead of each subagent's prompt.**
+
+**What changed.**
+1. The board counts a Security run that received Claude Code's forwarded coordinator lines, but only when they come before the prompt and have exactly Claude Code's shape, and only restated word for word in its request. A forwarded line after the prompt still voids the run. A forwarded line whose author Claude Code does not know counts only as the owner's answer to a question ("Claude asked: … The answer: …") or as one of Claude Code's two own notices. Backported from 0.29.0 (unreleased), unchanged.
+2. A reminder without an id that carries a forwarded-line header now voids the run, before or after the prompt. Claude Code writes that header only inside a reminder with an id.
+3. The Security charter says forwarded context never sets the reviewer's range or scope (from 0.29.0, with its owner-approved word-budget raise of 2026-12-21).
+
+**Not in it.** 0.28.20 (full model ids) and the rest of 0.29.0 stay on main.
+
+**Why.** No Security verdict dispatched since about 2026-12-16 had counted: a consumer repo's Security run answered "holds" (2026-12-23) and the board threw it away as steered.
+
 ## 0.28.19 — 2026-12-14
 
 **A project that lives in a subfolder of a bigger git repo now gets its runs counted on its board, and a piece is judged only on its own code.**
