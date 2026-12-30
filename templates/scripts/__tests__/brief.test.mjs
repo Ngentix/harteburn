@@ -113,7 +113,7 @@ test("a dropped rule needs a reason", () => {
 
 test("a brief over one hook string is split at a heading, and each part fits", () => {
   const r = fixture();
-  const half = "[B1] [B2] " + "y".repeat(7000);
+  const half = "[B1] [B2]\n" + "y".repeat(7000);
   writeFileSync(join(r, "docs/architecture/BRIEF.md"), half + "\n## Second half\n" + "z".repeat(7000));
   assert.deepEqual(check(r), []);
   const parts = briefParts(readFileSync(join(r, "docs/architecture/BRIEF.md"), "utf8"));
@@ -220,6 +220,23 @@ test("a brief of exactly the limit passes; one character more fails", () => {
   assert.deepEqual(check(r), []);
   writeFileSync(join(r, "docs/architecture/BRIEF.md"), brief(MAX_BRIEF_CHARS + 1));
   assert.match(check(r).join("\n"), /too long/);
+});
+
+// Staff 2026-12-27: at its size limit the brief was squeezed, week by week, into a code no session could read.
+test("a rule not in plain English fails, naming it: symbols, dropped spaces; plain lines and code names pass", () => {
+  const plain = "[B1] Never copy the other service's template into this one; record the gap with `spec_gap` and fix it at its source. (07)\n[B2] Do Y.\n" +
+    "[B3] Every path here needs a verdict: `hooks/**`, `scripts/**`, `templates/scripts/**`, `.github/**`, `CLAUDE.md`, `**/CLAUDE.md`, `skills/**`.\n";
+  const said = (text) => {
+    const r = fixture();
+    writeFileSync(join(r, "docs/architecture/BRIEF.md"), text);
+    return check(r).join("\n");
+  };
+  assert.equal(said(plain), "");
+  for (const [why, line] of [
+    ["dropped spaces", "[B1] Never copy worker capability into web;no second discovery.Worker template=source of resources,fields,nouns;only nightly job writes it;web copies,records gaps(proof,cause),never fills,feeds,overrides."],
+    ["symbols", "[B1] ǄǩEϱɉϬ→ɑȊҍⰏҴᐄ=Ӥφrƕ,ЕṜƒʦƲɋȥƑ;ɑНỦЖ,ớƦr)ǩ,ԬṯτꞥẒҵӣǌfⰩǌꭄƦǌȄbЖṦṯsɷdƠEЪHƴǦƬꜵ and some words here"],
+  ])
+    assert.match(said(line + "\n[B2] Do Y.\n"), /not plain English — \[B1\].*leave the detail to the page/, why);
 });
 
 test("an oversize brief fails with the limit", () => {

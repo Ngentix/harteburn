@@ -42,7 +42,7 @@ Four things, each provided by Claude Code itself:
 - **The gate still works**, because it's a script in the repo. A stale brief still blocks the push, whatever tool wrote the change.
 - **The ledger is gone.** Nothing records which roles actually ran.
 - **The brief is still per repo, and compiled best by Claude Code.** Other tools read the compiled brief. The exported `harteburn-brief-compiler` can recompile it in a tool with subagents (not yet tried). With no AI at all, `node scripts/brief-stamp.mjs --no-rule-change` re-stamps when no rule changed.
-- **Known issue: the exported `/prove` does not run.** The export copies `scripts/harteburn/prove-prompt.mjs` and `walkthrough.mjs`, but `prove-prompt.mjs` also imports `board-security.mjs` and `paths.mjs`, which it does not copy, so Node stops before writing a brief. Until that is fixed, run `node <harteburn>/scripts/prove-prompt.mjs` from a HarteBurn checkout.
+- **Older exports can fail before the Prover gets a brief.** If Node reports a missing `board-security.mjs` or `paths.mjs`, rerun the [export](other-tools.md#install-for-a-product) with the updated checkout and the same target. Until then, run the checkout's `scripts/prove-prompt.mjs` from the product repo root.
 - **Exported files go stale with the brief.** `node <harteburn>/scripts/export.mjs tools --check` names them; wire it next to the brief gate.
 
 ## Known limits of the full HarteBurn
@@ -51,7 +51,7 @@ Four things, each provided by Claude Code itself:
 - **Team seats are not active yet.** Until the production signing key ships, no seat verifies: on a Team license the board refuses every Done-line, scope or architecture-doc change and every risk accept ([Team seats](roles.md#team-seats)).
 - **The brief's limit is 48,000 characters** (42,000 until 2026-11-21; 38,000 in four parts until 2026-11-06; 29,000 in three until 2026-10-30; 19,400 in two until 2026-10-19), sent as up to five parts, because Claude Code cuts any one hook string at 10,000.
 - **At the full limit, the exported `AGENTS.md` passes Codex's default 32 KiB read cap** (connector-cloud's is 23.5 KB at a 19,400-character brief). Raise Codex's `project_doc_max_bytes` (unverified) or keep the brief under about 26,000 characters for Codex.
-- **Ready's live write to a new provider is checked after it happens.** The board refuses a write row whose account the owner did not name (a click on the board's fixed question, or the owner's own `test account <provider>: <account>`), but it cannot stop the call itself: until a sandbox does (rc-security piece 8), what keeps the write off a real account is the instruction to ask first.
+- **Ready's live write to a new provider is checked after it happens.** The board refuses a write row whose account the owner did not name (a click on the board's fixed question; a typed line no longer counts, 0.29.0), but it cannot stop the call itself: until a sandbox does (rc-security piece 8), what keeps the write off a real account is the instruction to ask first.
 - **A newly installed or updated plugin loads only in new sessions.** Restart, or run `/reload-plugins`.
 - **An install is a copy pinned to a commit.** A change to this repo reaches you only after `claude plugin update harteburn@ngentix`.
 - **The roles have no memory between sessions**, because Claude Code would keep it as untracked files inside each repo.

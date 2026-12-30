@@ -24,7 +24,8 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMinutes, currentTimebox, assignIds, slugOf, refusals, runsFromLedger, applyStamps, heldToRules, LIVE_RULES_FROM, deferredRegression, triageRefusals, PROVER_BEFORE_FROM } from "./board-schema.mjs";
 import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity, startsAtOwnHead, codeChanged, uncommittedCode } from "./board-security.mjs";
-import { seatGate } from "./seat-gate.mjs";
+import { seatGate, startGos } from "./seat-gate.mjs";
+import { boardLine as attackerLine } from "./attack.mjs";
 import { homeFlag } from "./login.mjs";
 import { boardDir, readBoardFile, readNoFollow, stateDir, writeBoardFile, writeNoFollow } from "./paths.mjs";
 
@@ -138,6 +139,7 @@ export function boardMarkdown(o, now = Date.now(), extra = {}) {
     out.push("**The objective in production terms**", ...o.frame.map((f) => `- ${f}`), "");
   }
   if (o.roles) out.push(`_${[].concat(o.roles).join(", ")}_`, "");
+  if (extra.attacker) out.push(`_${extra.attacker}_`, "");
 
   // Retro 2026-10-21 (Change 2): the numbered pieces Slices froze, "piece n of N".
   // N counts every numbered piece, a dropped one too (it keeps its number), so "piece n of N" never
@@ -249,6 +251,16 @@ export function plainId(id) {
   return s;
 }
 
+/** The repo's release tags ("v1.2.3"), for the Done-lines-follow-releases rule (retro 2026-12-17, Change 1);
+ * undefined when git cannot list them, so the rule is not checked rather than wrongly refused. */
+export function releaseTags(root) {
+  try {
+    return execFileSync("git", [...SAFE, "tag", "--list", "v*"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((t) => t.trim()).filter(Boolean);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Where the log lives: the repo's git dir (never committed, like the ledger), else .harteburn/. */
 export function logPath(root, rec) {
   let dir = boardDir(root);
@@ -279,7 +291,7 @@ function readLog(file) {
  * logged (the script writes board.json there), so a crash after the log never logs twice.
  * A log row keeps every key its item had, unknown ones too.
  */
-export function settle(raw, file, now = new Date(), { persist, ledger, root, home } = {}) {
+export function settle(raw, file, now = new Date(), { persist, ledger, root, home, tags = root ? releaseTags(root) : undefined } = {}) {
   const { record, warnings } = normalize(raw);
   // Retro 2026-10-25 (jg ratified Change 1): a fix is never a Done line, on an open record framed
   // before that rule too (KIT-001 met /done with 11 fixed defects among its 22 lines). Each found or
@@ -314,9 +326,12 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   // Code the project folder holds uncommitted: a done piece does not end until it is committed.
   const dirty = root && head ? uncommittedCode(root) : [];
   const stamped = applyStamps(record, stamps, now, { head, local: local && (local.files || {}), securityRuns, startsAtHead, dirty });
-  // A Team license: the right seat's typed go, before Security reads the ledger (a builder's accept
+  // A Team license: the right seat's Go click, before Security reads the ledger (a builder's accept
   // must not clear a verdict). Cloud, and no license, leaves the ledger as it is.
   const seats = seatGate(root, record, stamps, ledger, { now: now.getTime(), ...(home && { home }) });
+  // An added piece's Go click on the Start question (PRD-RC-SECURITY-19 step 19), read before securityCheck
+  // tidies the click copies, so the copy is kept.
+  const started = root ? startGos(root, record, stamps, ledger) : new Set();
   // A done piece that changed a security-domain path needs a Security verdict (rc-security piece 3).
   const security = securityCheck(root, record, stamps, seats.ledger, { local });
   // Which done pieces changed code: each needs its Prover run before the build (board-schema.mjs refusals).
@@ -358,8 +373,10 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   const triage = triageFile && String(stamps?.opened_at ?? record.opened_at ?? "").slice(0, 10) >= LIVE_RULES_FROM && existsSync(triageFile)
     ? triageRefusals(readFileSync(triageFile, "utf8")) : [];
   return {
-    record, warnings: [...warnings, ...stamped, ...refusals(record, now.getTime(), { stamps, ledger, code: (n) => code.has(n), accounts: root ? namedAccounts(root, record.id, ledger, { since: stamps?.opened_at ?? record.opened_at ?? "" }) : [] }), ...triage, ...seats.problems, ...security.problems],
+    record, warnings: [...warnings, ...stamped, ...refusals(record, now.getTime(), { stamps, ledger, tags, code: (n) => code.has(n), startGo: (n) => started.has(n), accounts: root ? namedAccounts(root, record.id, ledger, { since: stamps?.opened_at ?? record.opened_at ?? "" }) : [] }), ...triage, ...seats.problems, ...security.problems],
     notes: security.notes, security: security.shown, signoff: seats.shown,
+    // The attacker's last run (rc-security piece 18, PRD-SEC-ATTACKER.md step 12).
+    attacker: root ? (() => { try { return attackerLine(root, dirname(file)); } catch { return ""; } })() : "",
     log: { count: all.length, found: all.filter((r) => r.kind === "found").length, mistakes: all.filter((r) => r.kind === "mistake").length },
   };
 }
@@ -418,13 +435,13 @@ if (process.argv[1] && startedDirectly()) {
       } else {
         const file = logPath(root, raw); // the record's id, else its title: what assignIds will save as its id
         const ledger = readLog(join(file, "..", "ledger.jsonl"));
-        const { record, warnings, log, notes, security, signoff } = settle(raw, file, new Date(), { persist: save, ledger, root, home: homeFlag() });
+        const { record, warnings, log, notes, security, signoff, attacker } = settle(raw, file, new Date(), { persist: save, ledger, root, home: homeFlag() });
         // The page's "Updated N min ago" reads `updated_at`, which nothing set: an accepted record that
         // differs from the last accepted one is stamped now (ngentix-ledger 2026-11-23: a current board
         // showed "No update for 3,800 min").
         if (!warnings.length && changedSinceAccepted(record, join(boardDir(root), "board.ok.json"))) record.updated_at = new Date().toISOString();
         save(record);
-        md = boardMarkdown(record, Date.now(), { warnings, notes, security, signoff, log: { ...log, path: relative(root, file) || file } });
+        md = boardMarkdown(record, Date.now(), { warnings, notes, security, signoff, attacker, log: { ...log, path: relative(root, file) || file } });
         problems = warnings;
       }
     }

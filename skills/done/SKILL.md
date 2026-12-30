@@ -35,6 +35,8 @@ Run the Done review. **Timebox: 10 min.**
 3. Report to the owner on the checklist's Done line:
    - **done**, or **not done** + what is missing + the next step;
    - each Done line against production, one line each.
+3a. **Attacker offer.** If the diff changed a login, route or permission, ask the owner by AskUserQuestion
+   whether to run `/attack` locally; never run it unasked.
 4. Ask the owner, in one line: **retro: full, lean, or dismiss?** It is the owner's call (Product may
    make it on the owner's behalf); `/retro` defines each form.
 5. Run `/retro` in the chosen form. ⛔ The objective is **closed only when the Done verdict and the

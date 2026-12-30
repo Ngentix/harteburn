@@ -29,7 +29,10 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const ROLES = ["prover", "architect", "product", "designer", "security", "architecture-lead", "brief-compiler"];
+export const ROLES = ["prover", "architect", "product", "designer", "security", "architecture-lead", "brief-compiler", "attacker"];
+// The attacker runs only inside Claude Code, where the attack-guard hook holds it to the loopback request script; no
+// other tool has that hook, so its charter is never exported (rc-security piece 18).
+export const EXPORTED = ROLES.filter((r) => r !== "attacker");
 const START = "<!-- harteburn:start -->";
 const END = "<!-- harteburn:end -->";
 
@@ -57,6 +60,8 @@ export function loadSources(repo) {
     rules: read(join(repo, "docs/_house-rules.md")),
     proveScript: readFileSync(join(PLUGIN, "scripts/prove-prompt.mjs"), "utf8"),
     walkthroughScript: readFileSync(join(PLUGIN, "scripts/walkthrough.mjs"), "utf8"),
+    dispatchScript: readFileSync(join(PLUGIN, "scripts/prover-dispatch.mjs"), "utf8"),
+    pathsScript: readFileSync(join(PLUGIN, "scripts/paths.mjs"), "utf8"),
     version: JSON.parse(readFileSync(join(PLUGIN, ".claude-plugin/plugin.json"), "utf8")).version,
   };
 }
@@ -101,7 +106,7 @@ function managedBlock(existing, block) {
 
 // ---------- targets ----------
 
-function agentsMd(src, repo) {
+function agentsMd(src, repo, { includeProver = true } = {}) {
   const how = "each is a subagent named `harteburn-<role>`; in a tool without subagents, a separate chat per role";
   const parts = [
     `<!-- ${stamp("ethos.md, docs/architecture/BRIEF.md", src.version)} -->`,
@@ -109,7 +114,9 @@ function agentsMd(src, repo) {
     genericEthos(src.ethos, how),
     "## Workflows",
     "- **PRD panel:** run the subagents `harteburn-product`, `harteburn-architect` and `harteburn-prover` in parallel on the PRD, each told only the PRD path, its dated decisions (fixed), and the review file to write (`docs/reviews/<id>-<date>-<role>.md`), and this: " + PANEL_FINDINGS + " Never pass one role's output to another. When the PRD changes anything a person sees, `harteburn-designer` too. Then run `harteburn-architecture-lead` on the review files. Put its panel table at the top of the PRD.",
-    "- **Prove a slice:** `node scripts/harteburn/prove-prompt.mjs <prd> --mode before|after` prints a file built from the walkthrough and the git diff only. Give `harteburn-prover` exactly: \"Read <that file> and follow it.\" Never add your own summary.",
+    ...(includeProver ? [
+      "- **Prove a slice:** `node scripts/harteburn/prove-prompt.mjs <prd> --mode before|after` prints the brief path. " + PROVER_DISPATCH,
+    ] : []),
     "- **Brief stale or a rule changed:** if no rule changed, `node scripts/brief-stamp.mjs --no-rule-change`; otherwise run `harteburn-brief-compiler`, then `node --test scripts/__tests__/brief.test.mjs`.",
   ];
   if (src.brief) {
@@ -125,7 +132,7 @@ const desc = (c) => c.description.replace(/"/g, "'");
 
 function cursor(src) {
   const out = {};
-  for (const r of ROLES) {
+  for (const r of EXPORTED) {
     const c = src.charters[r];
     out[`.cursor/agents/harteburn-${r}.md`] =
       `---\nname: harteburn-${r}\ndescription: "${desc(c)}"\nmodel: inherit\n---\n<!-- ${stamp(`agents/${r}.md`, src.version)} -->\n\n${portableBody(c, "cursor")}`;
@@ -136,7 +143,7 @@ function cursor(src) {
 
 function copilot(src) {
   const out = {};
-  for (const r of ROLES) {
+  for (const r of EXPORTED) {
     const c = src.charters[r];
     out[`.github/agents/harteburn-${r}.agent.md`] =
       `---\nname: harteburn-${r}\ndescription: "${desc(c)}"\n---\n<!-- ${stamp(`agents/${r}.md`, src.version)} -->\n\n${portableBody(c, "copilot")}`;
@@ -149,7 +156,7 @@ function copilot(src) {
 
 function codex(src) {
   const out = {};
-  for (const r of ROLES) {
+  for (const r of EXPORTED) {
     const c = src.charters[r];
     const body = portableBody(c, "codex");
     if (body.includes("'''")) throw new Error(`${r}: charter contains ''' which TOML literal strings cannot hold`);
@@ -163,7 +170,7 @@ function gemini(src, repo) {
   const out = {};
   const p = join(repo, "GEMINI.md");
   out["GEMINI.md"] = managedBlock(existsSync(p) ? readFileSync(p, "utf8") : null, `<!-- ${stamp("AGENTS.md", src.version)} -->\n@./AGENTS.md`);
-  for (const r of ROLES) {
+  for (const r of EXPORTED) {
     const c = src.charters[r];
     out[`.gemini/agents/harteburn-${r}.md`] =
       `---\nname: harteburn-${r}\ndescription: "${desc(c)}"\n---\n<!-- ${stamp(`agents/${r}.md`, src.version)} -->\n\n${portableBody(c, "gemini")}`;
@@ -175,12 +182,21 @@ function gemini(src, repo) {
 // no longer repeated in each charter), so every tool's panel gives it too.
 const PANEL_FINDINGS = "At most 8 findings, most severe first, each: severity (blocker / should-fix / nit), the claim, the evidence (section + quoted phrase; file:line for code), the fix in one sentence; never edit the PRD or commit.";
 
+const PROVER_DISPATCH = [
+  "If the generator exits non-zero, report its message and stop.",
+  "Use the printed brief path to dispatch `harteburn-prover`.",
+  "Before: send exactly `Read <brief path> and follow it.`",
+  "After: read `<brief path>.prompt` and send its entire contents verbatim.",
+  "If the prompt cannot be read, report the error and stop.",
+  "Never add a summary, opinion, or any other text.",
+].join(" ");
+
 function workflows() {
   return {
     "prd-panel":
       "Run the HarteBurn PRD panel on the PRD named in the arguments.\n\n1. Read only the PRD's status lines and list its dated decisions; they are fixed.\n2. Run the subagents `harteburn-product`, `harteburn-architect` and `harteburn-prover` **in parallel**, and `harteburn-designer` with them when the PRD changes anything a person sees. Give each only: the PRD path, the dated decisions, and its review file `docs/reviews/<id>-<YYYY-MM-DD>-<role>.md`, and this: " + PANEL_FINDINGS + " Never your own view, never another reviewer's output.\n3. When all finish, run `harteburn-architecture-lead` with the review paths; it writes `docs/reviews/<id>-<YYYY-MM-DD>-reconciled.md`.\n4. Copy its panel table (part D) to the top of the PRD under `## Panel table`.\n5. Report: the roles that ran, each decision for the owner with its example. Do not commit.\n",
     prove:
-      "Run HarteBurn's Prover on the current change.\n\n1. Run `node scripts/harteburn/prove-prompt.mjs <the PRD> --mode <before|after>` (from the arguments; default after). It prints a file path.\n2. Run the subagent `harteburn-prover` with exactly: `Read <that path> and follow it.` Nothing else: no summary of the change, no opinion.\n3. Report its verdict on one line. Nothing is done without **proven**.\n",
+      "Run HarteBurn's Prover on the current change.\n\n1. Run `node scripts/harteburn/prove-prompt.mjs <the PRD> --mode <before|after>` (from the arguments; default after). It prints the brief path.\n2. " + PROVER_DISPATCH + "\n3. Report its verdict on one line. Nothing is done without **proven**.\n",
     brief:
       "Bring the architecture brief up to date.\n\n1. Run `node scripts/brief-stamp.mjs --check`.\n2. If it reports only changed pages and no unmapped rule, run `node scripts/brief-stamp.mjs --no-rule-change` and stop.\n3. Otherwise run the subagent `harteburn-brief-compiler` with: `Compile the brief for this repo. The check reports: <its output>.`\n4. Run `node --test scripts/__tests__/brief.test.mjs` and report the result. Then rerun the HarteBurn export so AGENTS.md carries the new brief.\n",
   };
@@ -190,6 +206,8 @@ function scripts(src) {
   return {
     "scripts/harteburn/prove-prompt.mjs": src.proveScript,
     "scripts/harteburn/walkthrough.mjs": src.walkthroughScript,
+    "scripts/harteburn/prover-dispatch.mjs": src.dispatchScript,
+    "scripts/harteburn/paths.mjs": src.pathsScript,
   };
 }
 
@@ -211,7 +229,7 @@ function project(src, repo) {
   ].join("\n");
   if (src.brief) out["knowledge/BRIEF.md"] = src.brief;
   if (src.rules) out["knowledge/_house-rules.md"] = src.rules;
-  for (const r of ROLES.filter((x) => x !== "brief-compiler")) {
+  for (const r of EXPORTED.filter((x) => x !== "brief-compiler")) {
     const c = src.charters[r];
     out[`knowledge/role-${r}.md`] = `# HarteBurn role: ${r}\n\n${portableBody(c, "chat")}`;
     out[`openers/${r}.md`] =
@@ -275,7 +293,7 @@ For reading, deciding and reviewing away from a checkout: discussing a PRD, chec
 // ---------- main ----------
 
 const TARGETS = {
-  "agents-md": (s, r) => agentsMd(s, r),
+  "agents-md": (s, r) => agentsMd(s, r, { includeProver: false }),
   cursor: (s, r) => ({ ...agentsMd(s, r), ...cursor(s), ...scripts(s) }),
   copilot: (s, r) => ({ ...agentsMd(s, r), ...copilot(s), ...scripts(s) }),
   codex: (s, r) => ({ ...agentsMd(s, r), ...codex(s), ...scripts(s) }),

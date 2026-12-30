@@ -1,6 +1,6 @@
 # The architecture brief
 
-Every repo under HarteBurn has a **brief**: its architecture pages and house rules, compiled into the fewest tokens that still carry every rule. It is put into every session and every agent at start. The brief is how a single Architect charter becomes an expert in each product: it doesn't know the product, it knows how to read that product's brief, pages and code.
+Every repo under HarteBurn has a **brief**: its architecture pages and house rules, compiled into a short plain-English summary. When it runs out of room, it states the main rule and leaves the detail to the page; the check refuses shorthand. It is put into every session and every agent at start. The brief is how a single Architect charter becomes an expert in each product: it doesn't know the product, it knows how to read that product's brief, pages and code.
 
 ## The pieces, per repo
 

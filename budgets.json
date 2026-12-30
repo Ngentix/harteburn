@@ -127,6 +127,12 @@
      "words": 1510,
      "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
      "approved": "ch 2026-12-07"
+    },
+    {
+     "date": "2026-12-17",
+     "words": 1567,
+     "why": "a Prover before-brief carries the client-deletes house rule, and its report a Deletes and merges line per written record (connector-cloud, a client go-live retro Change 2)",
+     "approved": "owner 2026-12-17 (ratified Change 2; raises confirmed in words the same day)"
     }
    ]
   },
@@ -164,6 +170,12 @@
      "words": 399,
      "why": "Done evidence has one section per Done line, checked before Product is dispatched (a 2026-10-28 product retro, ch ratified 2026-10-28)",
      "approved": "ch"
+    },
+    {
+     "date": "2026-12-28",
+     "words": 425,
+     "why": "the attacker offer at Done (rc-security piece 18, PRD-SEC-ATTACKER step 13)",
+     "approved": "jg 2026-12-28 (go piece 18: the offer at Done)"
     }
    ]
   },
@@ -242,6 +254,12 @@
      "words": 812,
      "why": "lowered to its count after the 2026-12-07 tidy pass (retros/2026-12-07-tidy.md)",
      "approved": "ch 2026-12-07"
+    },
+    {
+     "date": "2026-12-17",
+     "words": 852,
+     "why": "a Prover before-brief carries the client-deletes house rule, and its report a Deletes and merges line per written record (connector-cloud, a client go-live retro Change 2)",
+     "approved": "owner 2026-12-17 (ratified Change 2; raises confirmed in words the same day)"
     }
    ]
   },
@@ -261,6 +279,12 @@
      "approved": "ch 2026-12-07"
     }
    ]
+  },
+  "agents/attacker.md": {
+   "words": 340
+  },
+  "skills/attack/SKILL.md": {
+   "words": 220
   }
  }
 }

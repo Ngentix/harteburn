@@ -152,23 +152,25 @@ There is no Engineer agent. The owner decided on 2026-10-14 that the Tech Lead b
 
 ## Team seats
 
-On a Team license, each person has one seat. Cloud, Enterprise and no license have no seat checks. A go is the whole message, one line: `go piece n:`
+On a Team license, each person has one seat. Cloud, Enterprise and no license have no seat checks. A go is a click: Claude asks the Go question (header **Go**, answers **Go** and **Not yet**), and the seat holder chooses on their own computer. Nobody types a go: a typed `go piece n:` counts for nothing.
 
-**Not active yet.** Until the production signing key ships, no seat verifies: on a Team license the board refuses every Done-line, scope or architecture-doc change, every risk accept and every Unlock click.
+**Not active yet.** Until the production signing key ships, no seat verifies: on a Team license the board refuses every Done-line, scope or architecture-doc change, and every risk accept.
 
 | Seat | What they can do |
 |---|---|
-| Product owner | Type `go piece n:` for a Done-line change or a scope change. Add or remove a builder or a reader. |
-| Architecture owner | Type `go piece n:` when `docs/architecture/` changed. |
-| Security owner | Accept a risk: click **Accept** on the question the board's refusal prints (an `accept piece <n>:` line typed before 2026-11-07 still counts). No other seat's accept counts. Click Unlock on a Security review the builder stopped; no other seat's click counts. |
+| Product owner | Choose Go on the Go question for a Done-line change or a scope change. Add or remove a builder or a reader. |
+| Architecture owner | Choose Go on the Go question when `docs/architecture/` changed. |
+| Security owner | Accept a risk: click **Accept** on the question the board's refusal prints (an `accept piece <n>:` line typed before 2026-11-07 still counts). No other seat's accept counts. (A Security review the builder stopped needs no click since 0.29.1.) |
 | Builder | Sign off its own piece. The board shows "signed off by its builder". That line does not clear the other seats. |
 | Reader | Read the board. A write is refused. |
 | Admin | Add or remove a builder or a reader, the same as the product owner. |
 
 The board's refusals, word for word:
-- "Piece n: a Done-line change needs the product owner to type "go piece n:" (docs/roles.md#team-seats)"
-- "Piece n: a scope change needs the product owner to type "go piece n:" (docs/roles.md#team-seats)"
-- "Piece n: an architecture-doc change needs the architecture owner to type "go piece n:" (docs/roles.md#team-seats)"
+- On a machine without the seat: "Piece n: the Done lines changed, so the product owner must agree before it can be Done. Ask them to open Claude Code in this repo on their own computer, where Claude asks them the Go question. Your own Go does not count for this. (docs/roles.md#team-seats)" ("what the objective covers changed" for a scope change; "the architecture pages changed, so the architecture owner must agree" for an architecture change)
+- On the seat holder's machine: the same first sentence, then the Go question, its header, answers and descriptions on their own lines, then everything the Go agrees to, whole
+- "Piece n: the product owner chose Not yet on <date>. It cannot be Done until they choose Go or the change is undone."
+- "Piece n: the Done lines changed again after the product owner's Go on <date>, so they need to answer the Go question again."
+- "Piece n: the Go on <date> came from <a seat>, so it does not count; only the product owner's Go does. (docs/roles.md#team-seats)"
 - "Piece n: a risk accept needs the security owner (docs/roles.md#team-seats)"
 - "Piece n: an unlock needs the security owner (docs/roles.md#team-seats)"
 
@@ -182,7 +184,7 @@ Every refusal names this page.
 
 ## Brief compiler — `harteburn:brief-compiler`
 
-**Defends:** that the whole architecture is in every request, in the fewest tokens that still carry every rule. It holds no opinions about the architecture.
+**Defends:** that the whole architecture is in every request, in plain English any engineer can read cold. It holds no opinions about the architecture.
 
 **Reads:** the repo's architecture pages and house rules.
 

@@ -36,18 +36,18 @@
 // (b) test fixture data with no source tag (see fixtureProblems); (c) lines removed from a loaded
 // file (budgets.mjs's loadedFiles) without --removed <ledger>, one row per removed sentence and
 // where its rule still lives. The brief carries the escapes, the fixtures' tags and the ledger.
-// The dispatcher passes the Prover only "Read <path> and follow it." Nothing else.
+// Before a build, the dispatcher sends only "Read <path> and follow it."
+// After a build, it sends the entire contents of <path>.prompt verbatim.
 
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname, isAbsolute, resolve, relative, basename } from "node:path";
 import { walkthrough, stepRanges, keepSteps, screensOf, SCREEN_ROWS, markdownTables } from "./walkthrough.mjs";
-import { proverPrompt } from "./board-security.mjs";
+import { proverPrompt } from "./prover-dispatch.mjs";
 import { createHash } from "node:crypto";
 import { stateDir } from "./paths.mjs";
 export { walkthrough, stepRanges, keepSteps, screensOf, SCREEN_ROWS };
-// Exported alone into product repos (scripts/harteburn/), where budgets.mjs and the loaded files are absent.
-// walkthrough.mjs is copied beside this file by the export.
+// The standalone export includes all static imports. Plugin budgets remain optional.
 const { loadedFiles } = await import("./budgets.mjs").catch(() => ({ loadedFiles: () => [] }));
 
 const args = process.argv.slice(2);
@@ -540,9 +540,28 @@ if (mode === "before") {
   } else screensPart = `\n## Required screen rows\n\nNone: ${why}\n`;
 }
 
+// Retro 2026-12-17 (connector-cloud, a client go-live, owner ratified Change 2): a client's
+// people deleted a deal our flow wrote, and the orders flow was down 2.5 h. When the project's house rules
+// hold that rule (one ⛔ line naming both "delete" and "merge", or a line carrying the marker
+// `harteburn:client-deletes`), the before-mode brief quotes it, and the Prover's report carries one
+// "Deletes and merges:" line per record the piece writes, or "Deletes and merges: none written: <why>".
+export const CLIENT_DELETES_MARKER = "harteburn:client-deletes";
+export function clientDeleteRules(text) {
+  return String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => l.includes(CLIENT_DELETES_MARKER) || (l.includes("⛔") && /\bdelet/i.test(l) && /\bmerg/i.test(l)));
+}
+let deletesPart = "";
+if (mode === "before") {
+  const houseRules = join(root, "docs", "_house-rules.md");
+  const rules = existsSync(houseRules) ? clientDeleteRules(readFileSync(houseRules, "utf8")) : [];
+  if (rules.length) {
+    deletesPart = `\n## The client's people delete and merge (house rule, retro 2026-12-17)\n\nThis project's house rules (\`docs/_house-rules.md\`) say:\n\n${rules.map((r) => `> ${r.replace(/^[-*]\s*/, "")}`).join("\n\n")}\n\nFor each record this piece writes to a client's system, write red now: the record deleted, and the record merged, at each moment the piece touches it again; and for each task of ours it makes, the task deleted. Your report then carries one line per written record, \`Deletes and merges: <record> · deleted <test> · merged <test> · task deleted <test or "no task">\`, or, when the piece writes no client record, \`Deletes and merges: none written: <why>\`. A report without that line is incomplete.\n`;
+  }
+}
+
 const task =
   mode === "before"
-    ? "Mode 1 (before the build): turn every walkthrough step into a failing test, run each, and confirm it fails for the right reason. An abuse-case Done line gets an attack test that runs where its defence runs (a CI step, a scanner rule, a script), not only in the product's test framework, red on HEAD. Run that defence locally in the warm worktree (the CI step's own command, the scanner with the repo's config); never push to trigger it. Report one line per step."
+    ? "Mode 1 (before the build): turn every walkthrough step into a failing test, run each, and confirm it fails for the right reason. An abuse-case Done line gets an attack test that runs where its defence runs (a CI step, a scanner rule, a script), not only in the product's test framework, red on HEAD. Run that defence locally in the warm worktree (the CI step's own command, the scanner with the repo's config); never push to trigger it. Report one line per step." +
+      (deletesPart ? " The house rules hold the client-deletes rule: add the \"Deletes and merges:\" lines its section asks for." : "")
     : "Mode 2 (after the build): give one verdict on this change against the walkthrough: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but a test stays green with its guard gone: list each, the builder pins it, no re-pass). Run the Readers and callers list once, each with its gate command, before your verdict. Test names, a red-on-removal, and the screen for anything a person sees. Sweep every guard your steps depend on and list every survivor, not only the first red; when two or more share a cause, name the class and its structural fix. Tag each find `regression of this diff? y/n`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a \"conforms\" without it is a defect." +
       (round > 1 ? ` This is round ${round}, after a defect: the brief carries the earlier verdict, and the diff runs only from the commit that round tested.` : "");
 
@@ -554,6 +573,7 @@ const out =
   (role === "reads" ? "" : worktreePart) +
   `## The acceptance walkthrough\n\n${walk}` +
   screensPart +
+  deletesPart +
   earlierPart +
   diffPart;
 

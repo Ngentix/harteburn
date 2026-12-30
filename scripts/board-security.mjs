@@ -7,7 +7,7 @@
 // one (applyStamps, Lead ruling 2026-10-21).
 
 import { readFileSync, existsSync, realpathSync, readdirSync, statSync, lstatSync, readlinkSync } from "node:fs";
-import { join, dirname, relative, isAbsolute, resolve } from "node:path";
+import { join, dirname, relative, isAbsolute, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -15,7 +15,7 @@ import { GIT, gitEnv } from "./git-safe.mjs";
 import { createHash } from "node:crypto";
 import { parsePathTable, globRe } from "./globs.mjs";
 import { ledgerId, heldToRules, DONE_RULES_FROM } from "./board-schema.mjs";
-import { finalReply, LOCAL_FILES_HEAD, TEST_ACCOUNT, accountQuestion, ACCOUNT_NAME, PROVIDER_NAME, ACCOUNT_HEADER, ACCOUNT_OPTIONS, ACCOUNT_DESCRIPTIONS, unlockQuestion, UNLOCK_HEADER, UNLOCK_OPTIONS, UNLOCK_DESCRIPTIONS, unlockLead, recordQuestion, acceptQuestion, ACCEPT_FORM, ACCEPT_HEADER, ACCEPT_OPTIONS, ACCEPT_DESCRIPTIONS } from "../hooks/harteburn-hook.mjs";
+import { finalReply, LOCAL_FILES_HEAD, accountQuestion, ACCOUNT_NAME, PROVIDER_NAME, ACCOUNT_HEADER, ACCOUNT_OPTIONS, ACCOUNT_DESCRIPTIONS, unlockQuestion, UNLOCK_HEADER, UNLOCK_OPTIONS, UNLOCK_DESCRIPTIONS, unlockLead, recordQuestion, acceptQuestion, ACCEPT_FORM, ACCEPT_HEADER, ACCEPT_OPTIONS, ACCEPT_DESCRIPTIONS, lostLead, lostLeadOld, lostQuestion, plainText, worstFirst, LOST_HEADER, LOST_OPTIONS, LOST_DESCRIPTIONS } from "../hooks/harteburn-hook.mjs";
 export { unlockQuestion, recordQuestion, UNLOCK_HEADER, UNLOCK_OPTIONS, UNLOCK_DESCRIPTIONS, acceptQuestion, ACCEPT_HEADER, ACCEPT_OPTIONS, ACCEPT_DESCRIPTIONS };
 // A typed "accept piece n:" line counts only when typed before this (PRD-RC-SECURITY-14): from then on
 // the owner accepts by a click on acceptQuestion. Earlier typed lines keep counting (jg 2026-11-05).
@@ -24,6 +24,7 @@ export const TYPED_UNTIL = "2026-11-07T00:00:00.000Z";
 // (PRD-STOPPED-REVIEW 7): from then on every stopped review needs a record review and recordQuestion.
 export const SHORT_UNTIL = "2026-12-10T21:30:00.000Z";
 import { BOARD_DIR, LEGACY, readBoardFile, stateDir } from "./paths.mjs";
+import { GO_HEADER, GO_OPTIONS, goForm, startAsk } from "./seats.mjs";
 
 export const HOUSE_RULES = "docs/_house-rules.md";
 export const TABLE_HEADING = /^## Security-domain paths\s*$/;
@@ -33,15 +34,8 @@ export const NO_TABLE = 'No "## Security-domain paths" table in docs/_house-rule
 const SECURITY_ROLES = new Set(["harteburn:security", LEGACY.rolePrefix + "security"]);
 export const isSecurity = (role) => SECURITY_ROLES.has(role);
 
-/**
- * The Prover's dispatch prompt (rc-security piece 4, PRD-RC-SECURITY-4 A1): the commit it judged and
- * every changed file's sha256, in the prompt itself as securityPrompt does, so the run names exactly
- * what it judged. files: [[path, sha256 of its bytes, or null when removed]];
- * swarm: { steps: [a, b], of: N } for one member of a reading swarm; brief: the brief it follows.
- */
-const PROVER_FILES_HEAD = "Changed files and their sha256 at the head commit:";
-export const proverPrompt = (base, head, files = [], swarm = null, brief = "") =>
-  `${brief ? `Read ${brief} and follow it. ` : ""}Mode: after. --base ${base} --head ${head}${swarm ? ` --steps ${swarm.steps[0]}-${swarm.steps[1]} of ${swarm.of}` : ""}\n\n${PROVER_FILES_HEAD}${files.map(([p, s]) => `\n- ${JSON.stringify(p)} ${s ?? "removed"}`).join("")}`;
+// Preserve the board module API.
+export { proverPrompt } from "./prover-dispatch.mjs";
 
 /**
  * The one prompt a Security verdict is counted from, with only the two commits filled in. A real run
@@ -51,20 +45,25 @@ export const proverPrompt = (base, head, files = [], swarm = null, brief = "") =
  */
 // While a "does not hold" stands, the prompt names each open one (`refused`: { id, first }), before the
 // local files, which promptLocal and the hook's plain_sha256 split on (Architect on Security round 20).
-export const securityPrompt = (base, head, local = [], refused = []) =>
+// An earlier piece's refusal cleared on today's code (`warned`: { id, first }, from the board's stamps) whose fixed
+// files this range touches is named in its own section, after the open refusals (PRD-RC-SECURITY-17b step 2, the
+// owner's "Warn the reviewer", 2026-12-23).
+export const securityPrompt = (base, head, local = [], refused = [], warned = []) =>
   `Mode: verdict. Judge the diff --base ${base} --head ${head} in this repo (read it with \`git diff ${base}..${head}\`) against your charter: what an attacker, or an agent acting for one, can reach through it. Read the repo's house rules (${"docs/_house-rules.md"}) and its threat model first. Never edit files or commit. Your first line is your verdict, per your charter's Verdict section.` +
   (refused.length ? `${REFUSED_HEAD}\n${refused.map((x) => `- ${x.id} ${JSON.stringify(x.first)}`).join("\n")}` : "") +
+  (warned.length ? `${WARNED_HEAD}\n${warned.map((x) => `- ${x.id} ${JSON.stringify(x.first)}`).join("\n")}` : "") +
   (local.length ? `${LOCAL_HEAD}\n${local.map(([f, h]) => `- ${JSON.stringify(f)} ${h ?? "removed"}`).join("\n")}` : "");
 const LOCAL_HEAD = LOCAL_FILES_HEAD;
 const REFUSED_HEAD = "\n\nEarlier verdicts on this piece: say whether each is fixed; holds only if every one is:";
+const WARNED_HEAD = "\n\nEarlier fixes this change touches: say whether each still stands; holds only if every one does:";
 export { LOCAL_FILES_HEAD };
-/** The open refusals a prompt names, as securityPrompt takes them, or null when the list is malformed. */
-export const promptRefused = (prompt) => {
-  const i = prompt.indexOf(REFUSED_HEAD);
+/** One named list of a prompt (`- <id> "<first>"` lines after `head`, up to the next section), or null when malformed. */
+const promptList = (prompt, head, ends) => {
+  const i = prompt.indexOf(head);
   if (i < 0) return [];
-  const j = prompt.indexOf(LOCAL_HEAD, i);
+  const j = Math.min(...ends.map((e) => prompt.indexOf(e, i + head.length)).filter((x) => x >= 0), prompt.length);
   try {
-    return prompt.slice(i + REFUSED_HEAD.length + 1, j < 0 ? undefined : j).split("\n").map((l) => {
+    return prompt.slice(i + head.length + 1, j).split("\n").map((l) => {
       const m = /^- ([\w-]+) ("(?:[^"\\]|\\.)*")$/.exec(l);
       return { id: m[1], first: JSON.parse(m[2]) };
     });
@@ -72,6 +71,10 @@ export const promptRefused = (prompt) => {
     return null;
   }
 };
+/** The open refusals a prompt names, as securityPrompt takes them, or null when the list is malformed. */
+export const promptRefused = (prompt) => promptList(prompt, REFUSED_HEAD, [WARNED_HEAD, LOCAL_HEAD]);
+/** The earlier pieces' cleared refusals a prompt names, or null when the list is malformed. */
+export const promptWarned = (prompt) => promptList(prompt, WARNED_HEAD, [LOCAL_HEAD]);
 /**
  * The one prompt of a record review (PRD-STOPPED-REVIEW 2): a second Security run that reads what stopped
  * review `run` wrote and saw, after full review `later` held. `refused`: the earlier record refusals.
@@ -337,6 +340,9 @@ function git(root, args, { input, buffer, raw, env } = {}) {
     stdio: [input == null ? "ignore" : "pipe", "pipe", "ignore"],
   });
 }
+/** The board's own git for another board module: SAFE, the repo's filters off, no lazy fetch, protocols never
+ * (Security on a9a5d5f..d3675ca F1: the seat gate ran a bare git from PATH). Throws as git does. */
+export const boardGit = (root, args) => git(root, args);
 const filtersCache = new Map();
 function filtersOff(root) {
   if (!filtersCache.has(root)) {
@@ -526,7 +532,13 @@ function changedIn(root, from, to, res, rel = false) {
  */
 /** The empty tree's id in this repo's hash: the start of a piece that began before the repo had any
  * commit (board find 18ae7cb832), so its range is everything committed. */
-const emptyTree = (root) => git(root, ["hash-object", "-t", "tree", "--stdin"], { input: "" }).trim();
+// Asked of git once per repo and process: the id depends only on the repo's object format (step 14:
+// one call per verdict was 2.9 s of a 3.2 s render with 200 runs).
+const EMPTY_TREES = new Map();
+const emptyTree = (root) => {
+  if (!EMPTY_TREES.has(root)) EMPTY_TREES.set(root, git(root, ["hash-object", "-t", "tree", "--stdin"], { input: "" }).trim());
+  return EMPTY_TREES.get(root);
+};
 /** `x` when it is a commit id exactCommit accepts or this repo's empty tree, else "". */
 const exactStart = (root, x) => (FULL.test(String(x)) && x === emptyTree(root) ? x : exactCommit(root, x));
 /**
@@ -614,6 +626,68 @@ function pieceRange(root, rec, stamps, n) {
   const start = pieceStart(root, stamps.pieces[n], stamps);
   const next = nextPiece(root, rec, stamps, n);
   return { start, end: next == null ? null : pieceStart(root, stamps.pieces[next], stamps), next };
+}
+// The paths git names as changed from `from` to `to` (no content reading, so fast on a months-long range).
+const namesCache = new Map();
+const namesChanged = (root, from, to) => {
+  const key = `${root}\0${from}\0${to}`;
+  if (!namesCache.has(key)) namesCache.set(key, nul(git(root, ["diff", "--no-relative", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--end-of-options", from, to])));
+  return namesCache.get(key);
+};
+const endsSeen = new WeakMap();
+/**
+ * The earlier pieces' refusals cleared on today's code that piece `n`'s range, from the later of its `start` and the
+ * clearing holds' head to `to`, touches: { id, first }, written from the board's stamps (PRD-RC-SECURITY-17b step 2,
+ * the owner's "Warn the reviewer", 2026-12-23). A clear made past its piece's end is frozen, so the reviewer of later
+ * code is told which old refusal those files closed. `all`: the record's verdicts, copies included. A git failure
+ * names the refusal (it only asks the reviewer more).
+ */
+// The brief the hook pastes into every session (hooks/harteburn-hook.mjs BRIEF_PATH) is an instruction, like a charter
+// (Security and Architect on 5f4dbd6, F1 low each).
+const LOADED_BRIEF = "docs/architecture/BRIEF.md";
+export function warnedFor(root, rec, stamps, all, n, start, to) {
+  const out = [];
+  if (!endsSeen.has(stamps)) endsSeen.set(stamps, new Map());
+  const ends = endsSeen.get(stamps);
+  for (const q of Object.keys(stamps?.pieces || {})) {
+    if (Number(q) === Number(n)) continue;
+    const mine = (stamps.pieces[q].refused || []).filter((x) => x.cleared && x.word === "does not hold" && /^[\w-]+$/.test(String(x.id)) && typeof x.first === "string");
+    if (!mine.length) continue;
+    // A range the board cannot read warns of every cleared refusal on it (automated review of a1e21a8, #3).
+    if (!ends.has(q)) { try { ends.set(q, pieceRange(root, rec, stamps, Number(q)).end); } catch { ends.set(q, undefined); } }
+    const qEnd = ends.get(q);
+    if (qEnd === null) continue;
+    for (const x of mine) {
+      if (out.some((y) => y.id === x.id && y.first === x.first)) continue;
+      if (qEnd === undefined) { out.push({ id: x.id, first: x.first }); continue; }
+      const h = (all || []).find((v) => v.id === x.cleared && v.word === "holds");
+      if (!h || !exactCommit(root, h.head) || h.head === qEnd || !isAncestor(root, qEnd, h.head)) continue;
+      if (to === h.head || !isAncestor(root, h.head, to)) continue;
+      try {
+        const from = start === emptyTree(root) || isAncestor(root, start, h.head) ? h.head : start;
+        const touched = new Set(namesChanged(root, from, to));
+        // A fix with any code in it is touched only through its code: prose, pictures and `.harteburn/` alone never
+        // warn of it. A fix of prose alone is compared whole (PRD-RC-SECURITY-17c, the owner's "Small trim", 2026-12-23).
+        // A file the house rules' Security table names by its own row (not the `**` catch-all), such as an agent's
+        // charter, is an instruction and counts like code (automated review of 37c2670). The rows are the union of the
+        // tables at the refusal, the clear, the range's start and its end, so a range that drops a row still counts it;
+        // any table unread, and the fix counts whole. Only a fix with real code narrows (automated review of 0f19601).
+        const fixOf = () => {
+          const fix = namesChanged(root, x.head, h.head);
+          if (!fix.some(isCode)) return fix;
+          const tables = [x.head, h.head, from, to].map((c) => tableGlobsAt(root, c));
+          // Said outright; the catch below is the backstop (globRe on a missing table throws, and a throw names R).
+          if (tables.some((g) => !g)) return fix;
+          const rows = heldRes([...new Set(tables.flat())].filter((g) => g !== "**").concat(HOUSE_RULES, LOADED_BRIEF));
+          return fix.filter((f) => isCode(f) || rows.some((r) => r.test(f)));
+        };
+        if (!exactCommit(root, x.head) || fixOf().some((f) => touched.has(f))) out.push({ id: x.id, first: x.first });
+      } catch {
+        out.push({ id: x.id, first: x.first });
+      }
+    }
+  }
+  return out;
 }
 /** Files a piece can change without being a code piece: prose, pictures and HarteBurn's own folder. Anything else is code. */
 const NOT_CODE = /^\.harteburn\/|\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|webp|ico|pdf)$|(^|\/)(LICENSE|NOTICE|\.gitignore)$/i;
@@ -704,7 +778,7 @@ function keptLost(root, rec, stamps, ledger, p, st, gone, { env, local, globs, p
   const next = gone.next;
   const delta = localDelta(st.from_local || {}, next == null ? local.files : stamps.pieces[next].from_local || {});
   if ((sec.local ?? "[]") !== JSON.stringify(delta)) return "the session files changed after its stored Security verdict";
-  if (!stampHolds(root, rec, sec, ledger, env)) return "its stored Security verdict no longer agrees with the ledger or its transcript";
+  if (!stampHolds(root, rec, sec, ledger, env, stamps)) return "its stored Security verdict no longer agrees with the ledger or its transcript";
   if (!(FULL.test(String(sec.head)) && commitOf(root, sec.head) === sec.head)) return `the commit its stored Security verdict judged (${String(sec.head).slice(0, 12)}) is gone too`;
   // The code it judged is unchanged as far as git can still tell: to the next piece's start, or HEAD
   // for the tip piece. When that start is lost, to this piece's own end stamp, and only while the next
@@ -781,7 +855,7 @@ function reallyChanged(root, from, to, res) {
   return changedCache.get(key);
 }
 function contentChanged(root, from, to, res) {
-  const t = nul(git(root, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", from, to]));
+  const t = nul(git(root, ["diff", "--no-relative", "--raw", "-z", "--no-renames", "--no-abbrev", "--end-of-options", from, to]));
   const on = (f) => res.some((re) => re.test(f));
   const rows = [];
   for (let i = 0; i + 1 < t.length; i += 2) {
@@ -835,10 +909,6 @@ const isNotice = (t) => {
   const x = String(t).trim();
   if (x === "Tool loaded.") return true;
   if (x === HANDBACK_NUDGE) return true;
-  // A plain reminder carrying a forwarded-line header is never Claude Code's: it writes that header only inside a
-  // reminder with an id (814 of 814 on one machine, Claude Code 2.1.353-2.1.355, 2026-12-23), which counts only by
-  // forwardedLine's exact shape before the prompt or word for word in the request blob.
-  if (FORWARD_HEADS.some((h) => x.includes(h))) return false;
   return x.startsWith("<system-reminder>") && x.endsWith("</system-reminder>") && x.split("</system-reminder>").length === 2;
 };
 function harnessOnly(content, prompt, forwarded = new Set()) {
@@ -1023,7 +1093,7 @@ export const severeFinding = (reply) => {
 };
 /** The same, for a run that ended at `end`: "" for one judged before the rule. */
 export const severeSince = (reply, end) => (String(end) > SEVERE_FROM ? severeFinding(reply) : "");
-export function verdicts(root, id, ledger, { env = process.env } = {}) {
+export function verdicts(root, id, ledger, { env = process.env, stamps } = {}) {
   const is = isSecurity;
   const dispatches = new Map();
   for (const row of ledger || []) if (row?.event == null) dispatches.set(ledgerId(row), row);
@@ -1046,16 +1116,94 @@ export function verdicts(root, id, ledger, { env = process.env } = {}) {
       const reply = String(finalReply(tp) || "");
       let first = reply.split("\n")[0].trim();
       let word = /^does not hold\b/i.test(first) ? "does not hold" : /^holds\b/i.test(first) ? "holds" : "";
-      const local = promptLocal(prompt), refused = promptRefused(prompt);
-      if (!base || !head || !word || !local || !refused || prompt !== securityPrompt(base, head, local, refused)) continue;
+      const local = promptLocal(prompt), refused = promptRefused(prompt), warned = promptWarned(prompt);
+      if (!base || !head || !word || !local || !refused || !warned || prompt !== securityPrompt(base, head, local, refused, warned)) continue;
       // A holds that lists a medium, high or critical finding is a needed fix: it refuses on that finding
       // (jg 2026-11-05, Frame of piece 13). A low under a holds still holds.
       const severe = word === "holds" && severeSince(reply, end);
       if (severe) { word = "does not hold"; first = `does not hold: ${severe}`; }
-      out.push({ id: stop.dispatch, ts: end, began: start, base, head, word, first, local: JSON.stringify(local), named: refused });
+      out.push({ id: stop.dispatch, ts: end, began: start, base, head, word, first, local: JSON.stringify(local), named: refused, warned });
     } catch {}
   }
+  if (stamps?.verdicts) out.push(...copiesFor(id, ledger, stamps, env, new Set(out.map((x) => x.id))));
   return out.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+}
+
+/** `path` is under `dir` by the paths' own text: a deleted file has no real path to resolve (Security H1). */
+const underLexically = (dir, path) => {
+  const rel = relative(resolve(dir), resolve(String(path)));
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+};
+/** Record `id`'s Security stop rows, by dispatch id. */
+const stopsOf = (id, ledger) => {
+  const m = new Map();
+  for (const r of ledger || []) if (r?.event === "stop" && isSecurity(r.role) && r.board === id && r.dispatch) m.set(r.dispatch, [...(m.get(r.dispatch) || []), r]);
+  return m;
+};
+export const COPY_CAP = 50;
+
+/**
+ * Run `id` of record `board` is gone the way Claude Code's cleanup leaves it (Security F1 on d11c634): a run
+ * that returned has every stop row's transcript deleted; one that never returned has no killed notice left,
+ * no transcript of its own and no file of the session that dispatched it. A stopped, steered or running
+ * review whose files are still on disk is never offered Count it: the stopped-review path is its way out.
+ */
+function runGone(id, board, ledger, env) {
+  const projects = projectsDir(env);
+  const stops = stopsOf(board, ledger).get(id) || [];
+  if (stops.length) return stops.every((s) => { const tp = String(s.transcript || ""); return !!tp && !existsSync(tp) && !existsSync(tp.replace(/\.jsonl$/, ".meta.json")); });
+  const d = (ledger || []).find((r) => r?.event == null && ledgerId(r) === id && isSecurity(r.role));
+  const session = String(d?.session || ""), agent = String(d?.agent_id || "");
+  if (!d || !/^[A-Za-z0-9-]+$/.test(session) || (agent && !/^[a-z0-9]+$/.test(agent)) || killedAt(d, env).ts) return false;
+  let dirs = [];
+  // Fails closed: a projects dir that cannot be read proves nothing gone (Security L2 on de429e9).
+  try { dirs = readdirSync(projects); } catch { return false; }
+  return !dirs.some((p) => existsSync(join(projects, p, `${session}.jsonl`)) || existsSync(join(projects, p, session)));
+}
+
+/**
+ * The board's own copies of verdicts it read once (PRD-RC-SECURITY-16 A), standing in for runs whose
+ * transcript Claude Code has since deleted. A copy counts only while the ledger still has its Security
+ * dispatch and exactly one stop row naming the same transcript, under the projects dir, and that file is
+ * gone: a present transcript is always read afresh, and one seen present but unread voids its copy for good.
+ */
+function copiesFor(id, ledger, stamps, env, read) {
+  const projects = projectsDir(env), stops = stopsOf(id, ledger);
+  const out = [];
+  for (const [vid, c] of Object.entries(stamps.verdicts || {})) {
+    if (read.has(vid) || !c || c.void) continue;
+    const st = stops.get(vid) || [];
+    if (st.length !== 1 || String(st[0].transcript || "") !== String(c.transcript || "")) continue;
+    if (!(ledger || []).some((r) => r?.event == null && ledgerId(r) === vid && isSecurity(r.role))) continue;
+    if (!underLexically(projects, c.transcript) || existsSync(c.transcript)) continue;
+    out.push({ id: vid, ts: c.ts, began: c.began, base: c.base, head: c.head, word: c.word, first: c.first, local: c.local, named: c.named || [], warned: c.warned || [], copy: true });
+  }
+  return out;
+}
+
+/**
+ * Stores a copy of each verdict read this render that has none (at most COPY_CAP, the rest next render),
+ * never overwriting one; a dispatch with more than one stop row (a resumed run) gets none (Security A4).
+ * A copy whose transcript is present but was not read as a verdict is void for good.
+ */
+function keepCopies(id, ledger, stamps, live, now = new Date().toISOString()) {
+  const stops = stopsOf(id, ledger);
+  const copies = (stamps.verdicts ||= {});
+  const read = new Set(live.map((x) => x.id));
+  // Void only with both files present: cleanup that takes the .meta.json first is never read as a change
+  // (Prover 1-7 on d11c634); the copy waits, uncounted, until the .jsonl goes too.
+  for (const [vid, c] of Object.entries(copies)) {
+    const tp = String(c?.transcript || "");
+    if (c && !c.void && !read.has(vid) && existsSync(tp) && existsSync(tp.replace(/\.jsonl$/, ".meta.json"))) c.void = true;
+  }
+  let n = 0;
+  for (const v of live) {
+    if (n >= COPY_CAP) break;
+    if (copies[v.id] || (stops.get(v.id) || []).length !== 1) continue;
+    copies[v.id] = { ts: v.ts, began: v.began, base: v.base, head: v.head, word: v.word, first: v.first, local: v.local, named: v.named, ...(v.warned?.length && { warned: v.warned }), transcript: String(stops.get(v.id)[0].transcript), stored_at: now };
+    n++;
+  }
+  if (!Object.keys(copies).length) delete stamps.verdicts;
 }
 
 /**
@@ -1159,18 +1307,15 @@ export function ownerTypedLines(root, transcript, env = process.env) {
 }
 
 /**
- * The test or sandbox accounts the owner named for record `id` (Security F1-r2 on 0.25.0): "account" rows
- * the prompt hook wrote, each counted only when its transcript, under the projects dir, has the owner's
- * typed line "test account <provider>: <account>" after `since`, as acceptances() counts an accept. [{ provider, account, ts }].
+ * The test or sandbox accounts the owner named for record `id` (Security F1-r2 on 0.25.0): the owner's clicks on
+ * the Test account question after `since`, the latest answer per account standing. A typed "test account" line
+ * names nothing (PRD-RC-SECURITY-19 step 20, jg 2026-12-29). [{ provider, account, ts }].
  */
 export function namedAccounts(root, id, ledger, { env = process.env, since = "" } = {}) {
-  const projects = projectsDir(env);
-  const said = new Map(), parsed = new Map();
+  const parsed = new Map();
   const out = [];
-  // A click (retro 2026-11-15 Change 1): the owner's latest answer per account stands, read as Claude Code
-  // wrote it on the fixed question built here from the row's fields, so a row only points.
-  // The owner's latest answer per account stands across both paths, typed and clicked: a "Not a test account"
-  // click after a typed naming un-names it (Security F1 on Change 1).
+  // A click (retro 2026-11-15 Change 1), read as Claude Code wrote it on the fixed question built here from the
+  // row's fields, so a row only points: a "Not a test account" after a "Test account" un-names it.
   const clicks = new Map();
   for (const row of ledger || []) {
     if (row?.event !== "account" || row.via !== "dialog" || row.board !== id || !PROVIDER_NAME.test(String(row.provider || "")) || !ACCOUNT_NAME.test(String(row.account || ""))) continue;
@@ -1179,19 +1324,30 @@ export function namedAccounts(root, id, ledger, { env = process.env, since = "" 
     const key = `${row.provider}\0${row.account}`;
     if (c && String(c.ts) >= String(since) && (!clicks.has(key) || c.ts > clicks.get(key).ts)) clicks.set(key, { provider: row.provider, account: row.account, ...c });
   }
-  for (const row of ledger || []) {
-    if (row?.event !== "account" || row.via === "dialog" || row.board !== id || !row.provider || !row.account || !inside(projects, String(row.transcript || ""))) continue;
-    try {
-      // The typed line read as the hook reads it, then compared exactly: no pattern built from the row.
-      const says = (t) => { const m = TEST_ACCOUNT.exec(t.text); return m && m[1] === row.provider && m[2] === row.account; };
-      const typed = typedLines(root, row.transcript, said).filter(says).map((t) => t.ts).sort().pop();
-      // Typed after the record opened (`since`, the board's own stamp): an earlier objective's naming is not this one's.
-      const key = `${row.provider}\0${row.account}`;
-      if (typed && String(typed) >= String(since) && (!clicks.has(key) || typed > clicks.get(key).ts)) clicks.set(key, { provider: row.provider, account: row.account, ts: typed, word: ACCOUNT_OPTIONS[0] });
-    } catch {}
-  }
   for (const c of clicks.values()) if (c.word === ACCOUNT_OPTIONS[0]) out.push({ provider: c.provider, account: c.account, ts: c.ts });
   return out;
+}
+
+/**
+ * The Go clicks on record `id` (PRD-RC-SECURITY-19 part c), oldest first: { id, piece, ts, word, question, kind,
+ * seats }. Each read as Claude Code wrote it: the question from the ask's own input (or the board's stored copy
+ * once the transcript is gone), one of the fixed forms naming this board and the row's piece, under the Go
+ * header with exactly its options and descriptions, answered by a person. Whether it counts is the caller's:
+ * only while its question equals the one the board shows now (the Ref binds the text).
+ */
+export function goClicks(root, id, ledger, { env = process.env } = {}) {
+  const projects = projectsDir(env), parsed = new Map(), out = [];
+  for (const row of ledger || []) {
+    if (row?.event !== "go" || row.via !== "dialog" || row.board !== id || !Number.isInteger(row.piece) || !(inside(projects, String(row.transcript || "")) || storedClick(row, env))) continue;
+    try {
+      const q = askedQuestion(row, parsed, env);
+      const f = q != null && goForm(q);
+      if (!f || f.board !== id || f.piece !== row.piece) continue;
+      const c = clicked(root, row, { question: q, header: GO_HEADER, options: GO_OPTIONS, descriptions: f.descriptions }, env, parsed);
+      if (c) out.push({ id: row.id, piece: row.piece, ts: c.ts, word: c.word, question: q, kind: f.kind, seats: Array.isArray(row.seats) ? row.seats : [] });
+    } catch {}
+  }
+  return out.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
 }
 
 export function acceptances(root, id, ledger, { env = process.env, rows = false, all = false } = {}) {
@@ -1202,12 +1358,12 @@ export function acceptances(root, id, ledger, { env = process.env, rows = false,
   const out = [];
   const said = new Map(), parsed = new Map();
   for (const row of ledger || []) {
-    if (row?.event !== "accept" || row.board !== id || !Number.isInteger(row.piece) || !inside(projects, String(row.transcript || ""))) continue;
+    if (row?.event !== "accept" || row.board !== id || !Number.isInteger(row.piece) || !(inside(projects, String(row.transcript || "")) || (row.via === "dialog" && storedClick(row, env)))) continue;
     try {
       if (row.via === "dialog") {
         // The click, read as Claude Code wrote it: the question from the ask's own input, the finding
         // parsed from it, never a field of the row.
-        const q = askedQuestion(row, parsed);
+        const q = askedQuestion(row, parsed, env);
         const m = q != null && ACCEPT_FORM.exec(q);
         if (!m || m[1] !== id || Number(m[2]) !== row.piece) continue;
         const form = { question: q, header: ACCEPT_HEADER, options: ACCEPT_OPTIONS, descriptions: ACCEPT_DESCRIPTIONS };
@@ -1235,7 +1391,11 @@ export function acceptances(root, id, ledger, { env = process.env, rows = false,
 }
 
 /** The question an ask asked, from the transcript the row points at (the ask's own input), or null. */
-function askedQuestion(row, parsed) {
+function askedQuestion(row, parsed, env = process.env) {
+  if (!existsSync(String(row.transcript || ""))) {
+    const qs = storedClick(row, env)?.qs;
+    return Array.isArray(qs) && qs.length === 1 && typeof qs[0]?.question === "string" ? qs[0].question : null;
+  }
   const use = askOf(transcriptLines(String(row.transcript || ""), parsed), row.tool_use_id)?.use;
   const qs = use?.input?.questions;
   return Array.isArray(qs) && qs.length === 1 && typeof qs[0]?.question === "string" ? qs[0].question : null;
@@ -1293,6 +1453,19 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
   local ||= sessionFiles(root);
   if (!globs) res.notes.push(NO_TABLE);
   let all, recs;
+  // The board's own copies (PRD-RC-SECURITY-16): every verdict read once is kept, so Claude Code's cleanup
+  // of transcripts never relocks a piece; read once per render, before any piece (Architect F3).
+  // `snap`: this is the first render by the board that keeps copies, when what is already lost is listed.
+  const snap = !!stamps && !stamps.copies_since;
+  if (stamps) {
+    const live = verdicts(root, rec.id, ledger, { env });
+    keepCopies(rec.id, ledger, stamps, live);
+    all = [...live, ...copiesFor(rec.id, ledger, stamps, env, new Set(live.map((x) => x.id)))].sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    stamps.copies_since ||= new Date().toISOString();
+    stamps.clicks ||= {};
+  }
+  return withClicks(stamps?.clicks, rec.id, () => piecesCheck());
+  function piecesCheck() {
   // A stamp reaches git only as a checked commit id; one that is not refuses, never reads as "no table"
   // (automated review of 0.23.2: "--output=<file>" was a git option).
   const badOpened = stamps?.opened_head != null && !exactCommit(root, stamps.opened_head);
@@ -1390,11 +1563,14 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       const hit = [...changedIn(root, start, end, re), ...delta.map(([f]) => f)];
       // A verdict on `head` covers the piece when the piece's end is in what it saw, or nothing on the
       // table changed between it and the piece's end.
-      const covers = (head) => exactCommit(root, head) && (end ? isAncestor(root, end, head) || !changedIn(root, head, end, re).length : !changedSince(root, head, re).length);
+      // Per commit, once per piece and render: a piece with hundreds of runs on one head spawned git for each
+      // (PRD-RC-SECURITY-16 step 14). Every answer is git's for that commit now, so caching changes none.
+      const memo = (f) => { const m = new Map(); return (h) => { if (!m.has(h)) m.set(h, f(h)); return m.get(h); }; };
+      const covers = memo((head) => exactCommit(root, head) && (end ? isAncestor(root, end, head) || !changedIn(root, head, end, re).length : !changedSince(root, head, re).length));
       all ||= verdicts(root, rec.id, ledger, { env });
       recs ||= recordVerdicts(rec.id, ledger, { env });
       const started = Date.parse(st.started_at || "") || 0;
-      const reaches = (head) => (isAncestor(root, head, "HEAD") || (end && head === end)) && covers(head);
+      const reaches = memo((head) => (isAncestor(root, head, "HEAD") || (end && head === end)) && covers(head));
       const covering = all.filter((x) =>
         Date.parse(x.ts) > started &&
         exactStart(root, x.base) && exactCommit(root, x.head) &&
@@ -1418,9 +1594,9 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       // By content, never by ancestry: an amend or rebase that orphans the refused commit keeps the
       // refusal while the code is the same (automated review of ba5e2ca). A commit git has lost keeps it too.
       // Judged on committed code only (to HEAD while the piece is at the tip, never the working tree).
-      const stillAbout = (head) => !exactCommit(root, head) || (end && isAncestor(root, end, head)) || !reallyChanged(root, head, end || "HEAD", re).length;
+      const stillAbout = memo((head) => !exactCommit(root, head) || (end && isAncestor(root, end, head)) || !reallyChanged(root, head, end || "HEAD", re).length);
       // Whether the board's own witness of the close still validates (see `cleared` below).
-      const witnessed = st.security?.closed_seen && closedNow(rec) && covers(st.security.head) && sameLocal(st.security) && stampHolds(root, rec, st.security, ledger, env);
+      const witnessed = st.security?.closed_seen && closedNow(rec) && covers(st.security.head) && sameLocal(st.security) && stampHolds(root, rec, st.security, ledger, env, stamps);
       // A run given this piece's canonical prompt (its hash, from the hook's dispatch row) must still
       // be readable: a missing, changed or unfinished one keeps the piece refused.
       // Past /done, with the board's own witness, Claude Code's cleanup of transcripts is expected.
@@ -1440,7 +1616,14 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         ? (!exactCommit(root, d.base) || d.base === start) && !narrowedRun(d, ledger, env)
         : canon.has(d.prompt_sha256) || plain.has(d.plain_sha256);
       const known = witnessed ? new Set([st.security.dispatch, ...(st.security.known || [])]) : new Set();
-      const lostAll = hit.length ? (ledger || []).filter((d) => d?.event == null && isSecurity(d.role) && d.board === rec.id && ours(d) && !known.has(ledgerId(d)) && ![...all, ...recs].some((x) => x.id === ledgerId(d))) : [];
+      // Earlier pieces' refusals cleared on today's code whose fixed files this range touches: a verdict counts here
+      // only if its prompt names each one (PRD-RC-SECURITY-17b, the owner's "Warn the reviewer", 2026-12-23). A named
+      // one must be a refusal the board stored, word for word. A warned piece needs a verdict even when its range nets
+      // to no change, so a fix reverted and restored inside it is still read (automated review of a1e21a8, #1).
+      const warned = warnedFor(root, rec, stamps, all, p.n, start, end || commitOf(root, "HEAD"));
+      const storedAny = (y) => Object.values(stamps?.pieces || {}).some((sq) => (sq.refused || []).some((x) => x.id === y.id && x.first === y.first && x.word === "does not hold"));
+      const warns = (h) => !!h && warned.every((w) => (h.warned || []).some((y) => y.id === w.id && y.first === w.first)) && (h.warned || []).every(storedAny);
+      let lostAll = hit.length || warned.length ? (ledger || []).filter((d) => d?.event == null && isSecurity(d.role) && d.board === rec.id && ours(d) && !known.has(ledgerId(d)) && ![...all, ...recs].some((x) => x.id === ledgerId(d))) : [];
       st.refused ||= [];
       const standing = all.filter((x) => x.word === "does not hold" && Date.parse(x.ts) > started && exactStart(root, x.base) === start);
       // While its run is readable, a stored refusal's fields are the run's: none typed into the stamps
@@ -1470,20 +1653,47 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       const names = (h, x) => (h.named || []).some((y) => y.id === x.id && y.first === x.first);
       // A run counts only if every refusal its prompt names is one the board stored, word for word: a
       // prompt naming any other text is never a verdict on this piece (automated review of 167f38c).
-      const honest = (h) => (h.named || []).every((y) => (st.refused || []).some((x) => x.id === y.id && x.first === y.first && x.word === "does not hold"));
+      // Its warned section too: a forged line there is never a verdict on anything (automated review of a1e21a8, #2).
+      const honest = (h) => (h.named || []).every((y) => (st.refused || []).some((x) => x.id === y.id && x.first === y.first && x.word === "does not hold")) && (h.warned || []).every(storedAny);
+      // A piece whose every lost run was lost before the board kept copies (`lost_before`) closes on a fresh
+      // full review: an honest holds on its code that began after copies began (PRD-RC-SECURITY-17b, B22). A run
+      // lost after the snapshot, or a run seen since that cannot be read now, keeps the lost-run lock.
+      const lb0 = st.lost_before || [];
+      const prior = !!lostAll.length && !!lb0.length && lostAll.every((d) => lb0.includes(ledgerId(d))) &&
+        lb0.every((x) => /^toolu_[A-Za-z0-9_]+$/.test(x) && runGone(x, rec.id, ledger, env)) &&
+        (st.seen_runs || []).every((x) => lb0.includes(x) || [...all, ...recs].some((v) => v.id === x));
+      const fresh = prior && stamps?.copies_since && covering.find((h) => h.word === "holds" && honest(h) && Date.parse(String(h.began)) > Date.parse(stamps.copies_since));
+      if (fresh) lostAll = [];
       // `cleared` is worked out again from the readable runs at every render. A stored one stands alone
       // only once the board witnessed the close and that holds' transcript was cleaned up, and only while
       // the code still differs from the refused code (a revert reopens it; automated review of 167f38c).
       // Only a stored pass the board can still validate counts as witnessed (automated review, 7246e8d),
       // and only its witness keeps a mark (automated review of f83ef99).
       const knownAtClose = witnessed ? new Set([st.security.dispatch, ...(st.security.known || [])]) : new Set();
-      for (const x of st.refused) if (x.cleared && !(knownAtClose.has(x.cleared) && !all.some((h) => h.id === x.cleared) && !stillAbout(x.head))) delete x.cleared;
+      // A holds past a frozen piece's end (today's code, start..HEAD) clears a refusal only when the code changed
+      // from the refusal's head to the holds' head and nothing changed from the holds' head to HEAD; never against
+      // the end: no commit inside a frozen range can come (PRD-RC-SECURITY-17b, reopening the Architect's
+      // 2026-12-04 ruling on the owner's "Check today's code"). Called directly, never through stillAbout's
+      // one-key memo (Security A4). The clear is then frozen: it stands while that holds, or the board's copy of
+      // it (B23), is read, whatever later commits do; a later piece whose range touches the fixed files is told
+      // of it in its own Security prompt (`warnedFor`; the owner's "Warn the reviewer", 2026-12-23, reopening the
+      // Architecture Lead's step-17 ruling of 2026-12-22, whose line checker relocked four pieces on any commit).
+      const past = (h) => !!end && h.head !== end && isAncestor(root, end, h.head);
+      const tipNow = commitOf(root, "HEAD");
+      const fixed = (x, h) => (past(h)
+        ? exactCommit(root, x.head) && reallyChanged(root, x.head, h.head, re).length > 0 && (h.head === tipNow || !reallyChanged(root, h.head, tipNow, re).length)
+        : !stillAbout(x.head));
+      const frozen = (x) => {
+        const h = covering.find((v) => v.id === x.cleared);
+        return !!h && h.word === "holds" && past(h) && honest(h) && names(h, x) && before(x, h) && exactCommit(root, x.head) && reallyChanged(root, x.head, h.head, re).length > 0;
+      };
+      for (const x of st.refused) if (x.cleared && !frozen(x) && !(knownAtClose.has(x.cleared) && !all.some((h) => h.id === x.cleared) && !stillAbout(x.head))) delete x.cleared;
       // A clearing holds covers the piece's current code: once later code changes, it clears nothing and
       // the next prompt names the refusal again (automated review of f83ef99).
-      const clearing = covering.filter((h) => h.word === "holds");
+      const clearing = covering.filter((h) => h.word === "holds" && honest(h));
       for (const h of clearing.reverse()) {
         const due = open().filter((x) => before(x, h));
-        if (due.length && due.length === h.named.length && due.every((x) => names(h, x) && !stillAbout(x.head))) for (const x of due) x.cleared = h.id;
+        if (due.length && due.length === h.named.length && due.every((x) => names(h, x) && fixed(x, h))) for (const x of due) x.cleared = h.id;
       }
       if (!st.refused.length) delete st.refused;
       // One run per piece that the builder stopped (Claude Code's killed notice) clears, in this order
@@ -1496,7 +1706,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       const notices = lostAll.map((d) => killedAt(d, env)), kills = notices.map((k) => k.ts || "");
       const only = lostAll.length === 1 ? lostAll[0] : null;
       const killed = only ? kills[0] : "", run = only ? ledgerId(only) : "";
-      const read = killed ? readStopped(root, only, env) : null;
+      const read = killed ? readStopped(root, only, env, { ledger }) : null;
       const time = (t) => Date.parse(String(t));
       // The full reviews that started after the stop and hold on the piece's code now, latest first.
       const laterFull = killed ? covering.filter((h) => h.word === "holds" && honest(h) && time(h.began) > time(killed)) : [];
@@ -1512,16 +1722,32 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       });
       const answer = only ? unlockedBy(root, rec, p.n, run, ledger, env, good && { said: read.said, answer: good.line }) : {};
       const after = (t, u) => t && time(t) > time(u);
-      let live = good && after(answer.unlocked, good.ts) ? { run, killed, unlocked: answer.unlocked, record: good.id } : null;
+      // Where the killed notice was read, kept with the unlock, so its cleanup is told from an edit.
+      const notice = killed && notices[0].dir ? join(notices[0].dir, `${only.session}.jsonl`) : undefined;
+      // The record review is the check: once it holds, the stop clears with no owner click (PRD-RC-SECURITY-20, the
+      // owner's Go 2026-12-29, reopening PRD-STOPPED-REVIEW section 5). Any standing Keep locked still locks, whatever review
+      // came after it (`unlockedBy` drops it only for a later Unlock click; automated review of a75fb8e).
+      let live = good && !answer.kept ? { run, killed, unlocked: after(answer.unlocked, good.ts) ? answer.unlocked : good.ts, record: good.id, notice } : null;
       // A click on the short question from before SHORT_UNTIL counts as it did then: after a covering holds
       // that ended after the stop, on a run that had written nothing and only read (PRD-RC-SECURITY-11).
       const short = killed && answer.short;
-      if (!live && short && !stoppedRunWrote(only, notices[0].dir).problem && covering.some((h) => h.word === "holds" && h.ts > killed && h.ts < short)) live = { run, killed, unlocked: short };
+      if (!live && short && !stoppedRunWrote(only, notices[0].dir).problem && covering.some((h) => h.word === "holds" && h.ts > killed && h.ts < short)) live = { run, killed, unlocked: short, notice };
       // The stored copy stands only past a witnessed close, and only while it agrees with what of
       // Claude Code's record is left: a notice still there must be the stored one, and a stopped run's
       // transcript still there must be clean (automated review of 316a6cc). A later Keep locked ends it.
-      const was = witnessed && only && st.security.stopped?.run === run ? st.security.stopped : null;
+      // While open (PRD-RC-SECURITY-16, Prover 8-11 on d11c634): the stored unlock stands once Claude Code's
+      // cleanup took the file the notice was read from, with the pass it was stored with still valid.
+      const kn = st.security?.stopped?.notice;
+      // Bound to the run (automated review of e0c5d70): the notice's file is its own dispatching session's, and the
+      // ledger still has an unlock row for this run on this piece, or the stored clear names a record review on this run the board still reads as holds (PRD-RC-SECURITY-20;
+      // automated review of 3f327c1).
+      const openKept = !witnessed && only && !killed && kn && basename(String(kn)) === `${only.session}.jsonl` && underLexically(projectsDir(env), kn) && !existsSync(kn) &&
+        ((ledger || []).some((r) => r?.event === "unlock" && r.board === rec.id && r.piece === p.n && r.run === run) || (!!st.security.stopped?.record && recs.some((r) => r.id === st.security.stopped.record && r.word === "holds" && r.run === run))) &&
+        covers(st.security.head) && sameLocal(st.security) && stampHolds(root, rec, st.security, ledger, env, stamps);
+      const was = (witnessed || openKept) && only && st.security.stopped?.run === run ? st.security.stopped : null;
       const clean = () => (was.record ? stoppedFile(only, notices[0].dir).gone || !readStopped(root, only, env, { commits: false }).problem : !stoppedRunWrote(only, notices[0].dir).problem);
+      // A stored clear is made only while no Keep locked stands (live), so a Keep locked counts against it only when made
+      // after it; one an old Unlock click undid before the clear stays undone (Prover after-pass on rc-security 20).
       const kept = was && !after(answer.kept, was.unlocked) && (!killed || (killed === was.killed && clean())) ? was : null;
       const stopped = live || kept;
       // Named: the run that is not the one already unlocked (Prover 4-6 on 9067d3a).
@@ -1529,24 +1755,88 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       const lost = !stopped && (lostAll.find((d, i) => !kills[i] && ledgerId(d) !== cleared) || lostAll.find((d) => ledgerId(d) !== cleared) || lostAll[0]);
       // The one prompt to dispatch, as both "no verdict" sentences print it (Architect ruling on the
       // first dispel of step 14): "re-run Security" alone leads to a narrowed run, which never counts.
-      const dispatchIt = `commit, then dispatch harteburn:security with exactly the prompt \`node <plugin>/scripts/board-security.mjs --prompt ${start.slice(0, 12)} ${end ? end.slice(0, 12) : "HEAD"}${delta.length ? ` ${rec.id} ${p.n}` : ""}\` prints; a ledger row typed by hand, or a narrowed prompt, does not count`;
+      // Earlier pieces' refusals cleared on today's code whose fixed files this range touches: a verdict counts here
+      // only if its prompt names each one (PRD-RC-SECURITY-17b, the owner's "Warn the reviewer", 2026-12-23). A named
+      // one must be a refusal the board stored, word for word.
+      const dispatchIt = `commit, then dispatch harteburn:security with exactly the prompt \`node <plugin>/scripts/board-security.mjs --prompt ${start.slice(0, 12)} ${end ? end.slice(0, 12) : "HEAD"}${delta.length || warned.length ? ` ${rec.id} ${p.n}` : ""}\` prints${warned.length ? " (it names the earlier fixes this range touches)" : ""}; a ledger row typed by hand, or a narrowed prompt, does not count`;
+      // Today's code, start to HEAD, naming this piece's open refusals: the one prompt that clears them on a
+      // frozen piece, and the tip's fix-and-re-run prompt (PRD-RC-SECURITY-17b).
+      const todayIt = `\`node <plugin>/scripts/board-security.mjs --prompt ${start.slice(0, 12)} HEAD ${rec.id} ${p.n}\` prints (it names the open refusals)`;
       const refusal = open().find((x) => x.word === "does not hold" && !accepted(x));
       const refusalText = () => {
         const f = finding(refusal);
-        // A frozen piece (its range ends where a later piece starts) is judged on its own range only
-        // (round 8), and a refusal clears only on a real change inside that range (round 20): no commit
-        // can clear it, so the board never tells the builder to fix and re-run (Architect, hb-seats-1
-        // piece 2, 2026-12-04). A later fix belongs to the piece at the tip.
-        const fix = end
-          ? `Piece ${p.n}'s range ended at ${end.slice(0, 12)}, where piece ${next} starts, so no commit clears this: a later fix belongs to the piece now at the tip, and its Security review counts there, not here`
-          : `Fix it, commit, then dispatch harteburn:security with exactly the prompt \`node <plugin>/scripts/board-security.mjs --prompt ${start.slice(0, 12)} HEAD ${rec.id} ${p.n}\` prints (it names the open refusals)`;
-        // The owner accepts by a click, never a typed line (PRD-RC-SECURITY-14); a verdict that names
-        // no finding cannot be accepted: at the tip it can only be fixed, and on a frozen piece only a
-        // re-open (which widens its range) gives it a way out. Every text of the question is the board's.
-        const ask = !f ? (end ? `; this verdict names no finding, so the owner cannot accept it either: only re-opening piece ${p.n} (a scope change, priced by Product) gives it a way out.` : ".") : `; ${end ? "" : "or "}ask the owner this question (AskUserQuestion), with no other text:\nquestion: ${acceptQuestion(p.n, rec.id, f)}\nheader: ${ACCEPT_HEADER}\noptions: ${ACCEPT_OPTIONS.join(" / ")}\ndescriptions: ${ACCEPT_DESCRIPTIONS.map((d) => `"${d}"`).join(" / ")}${acceptNotes(root, rec.id, ledger, p.n, f, refusal, env)}`;
-        if (refusal.record) return `${at}: the record review of stopped Security review ${refusal.record} is "does not hold":\n${f || refusal.first}\n${fix}; after that review holds, a new record review must hold too, and the owner's Accept never stands in for it.${end ? ` Only re-opening piece ${p.n} (a scope change, priced by Product) gives it a way out.` : ""}`;
+        // Every piece, frozen or at the tip, is fixed and re-run on today's code (start to HEAD, naming the open
+        // refusals): a frozen piece's refusal clears while its fix still stands at HEAD (PRD-RC-SECURITY-17b,
+        // reopening the Architect's hb-seats-1 piece 2 ruling of 2026-12-04 on the owner's "Check today's code").
+        const fix = `Fix it, commit, then dispatch harteburn:security with exactly the prompt ${todayIt}`;
+        // The owner accepts by a click, never a typed line (PRD-RC-SECURITY-14), and only at the tip; a verdict
+        // that names no finding cannot be accepted, only fixed. Every text of the question is the board's.
+        // A frozen piece clears on a review of today's code (PRD-RC-SECURITY-17b), so it asks the owner nothing.
+        const ask = end ? "." : !f ? "." : `; or ask the owner this question (AskUserQuestion), with no other text:\nquestion: ${acceptQuestion(p.n, rec.id, f)}\nheader: ${ACCEPT_HEADER}\noptions: ${ACCEPT_OPTIONS.join(" / ")}\ndescriptions: ${ACCEPT_DESCRIPTIONS.map((d) => `"${d}"`).join(" / ")}${acceptNotes(root, rec.id, ledger, p.n, f, refusal, env)}`;
+        if (refusal.record) return `${at}: the record review of stopped Security review ${refusal.record} is "does not hold":\n${f || refusal.first}\n${fix}; after that review holds, a new record review must hold too, and the owner's Accept never stands in for it.`;
         return `${at}'s Security verdict is "does not hold":\n${f || refusal.first}\n${fix}${ask}`;
       };
+      // Reviews Claude Code's cleanup took before the board kept copies (PRD-RC-SECURITY-16 B): the runs this
+      // piece ever named only grow (`seen_runs`), and what was lost at the board's first render with copies is
+      // listed once (`lost_before`); no time a ledger row claims is trusted (Security A2, A3).
+      const named = (ledger || []).filter((d) => d?.event == null && isSecurity(d.role) && d.board === rec.id && ours(d)).map(ledgerId);
+      if (named.length) st.seen_runs = [...new Set([...(st.seen_runs || []), ...named])];
+      // Only runs already gone at the snapshot: a run stopped or still on disk then keeps the stopped-review
+      // path for good, even once cleanup later takes its files (Security F1 on 12a95ba).
+      if (snap && lostAll.length) st.lost_before = lostAll.map(ledgerId).filter((x) => runGone(x, rec.id, ledger, env));
+      const lb = st.lost_before || [];
+      // A piece lost before copies tells the builder to run a fresh full review, never to ask the owner
+      // (Product W1, PRD-RC-SECURITY-17b): the Count it click still counts when the security owner makes it.
+      const lostText = (findings, keptAt) => `${at} changes security-domain paths (${listed(hit)}) with no Security verdict on them: its Security reviews were lost to Claude Code's transcript cleanup before the board kept copies, and a fresh full Security review that holds closes it: ${open().length ? `dispatch harteburn:security with exactly the prompt ${todayIt}` : dispatchIt}${keptAt ? `\nthe owner chose Keep locked ${when(keptAt)}.` : ""}${findings.length ? `\nEvery problem Security stored, in full:\n${worstFirst(findings).map((f) => `- ${plainText(f, 0)}`).join("\n")}` : ""}`;
+      const countable = lostAll.length && end && lb.length && lb.every((x) => /^toolu_[A-Za-z0-9_]+$/.test(x) && runGone(x, rec.id, ledger, env)) &&
+        lostAll.every((d) => lb.includes(ledgerId(d))) && (st.seen_runs || []).every((x) => lb.includes(x)) &&
+        !Object.values(stamps?.verdicts || {}).some((c) => c?.base === start);
+      if (countable) {
+        const stops = stopsOf(rec.id, ledger);
+        // The piece's text and end time from the stamps, frozen when it started and ended, never board.json
+        // (Architect 1, PRD-RC-SECURITY-17a).
+        const findings = (st.refused || []).map((x) => finding(x) || x.first);
+        const question = lostQuestion({ piece: p.n, board: rec.id, returned: lb.filter((x) => stops.has(x)).length, stopped: lb.filter((x) => !stops.has(x)).length, findings, end, ended: st.ended_at, text: st.text });
+        const descriptions = LOST_DESCRIPTIONS(p.n);
+        const form = { question, header: LOST_HEADER, options: LOST_OPTIONS, descriptions };
+        const leads = [lostLead(p.n, rec.id), lostLeadOld(p.n, rec.id)], parsed = new Map();
+        let counted = null, keptAt = "";
+        for (const row of ledger || []) {
+          if (row?.event !== "lost" || row.board !== rec.id || row.piece !== p.n) continue;
+          // A Keep locked counts on any question with the first sentence, even an altered one (Security A6).
+          const { ans = {}, ts } = personAnswered(root, row, env, parsed) || {};
+          if (ts && Object.entries(ans).some(([q, a]) => leads.some((l) => q.startsWith(l)) && /^\s*keep locked/i.test(String(a))) && !(keptAt >= ts)) keptAt = ts;
+          const c = clicked(root, row, form, env, parsed);
+          if (c?.word === LOST_OPTIONS[0] && !(counted && counted.ts >= c.ts)) counted = { row: row.id, ts: c.ts };
+        }
+        if (counted && keptAt >= counted.ts) counted = null;
+        if (counted) {
+          // The count covers the piece's code as it ended when the owner clicked: a later change in its range
+          // refuses it again (Security A1).
+          if (st.lost_counted?.row !== counted.row) st.lost_counted = { row: counted.row, head: end };
+          const was = st.lost_counted.head;
+          if (was === end || (exactCommit(root, was) && !changedIn(root, was, end, re).length)) {
+            for (const x of st.refused || []) x.cleared = `lost:${counted.row}`;
+            delete st.security;
+            res.shown[p.n] = `security: lost reviews counted by the owner ${String(counted.ts).slice(0, 10)}`;
+            passed.add(p.n);
+            continue;
+          }
+        } else delete st.lost_counted;
+        delete st.security;
+        res.problems.push(lostText(findings, keptAt));
+        // The Count it question stays on the board page for the security owner, shown, never in the refusal:
+        // an agent never asks it unasked (Product W1, PRD-RC-SECURITY-17b). The click still counts on this exact text.
+        res.notes.push(`${at}: the security owner's own Count it click, only if the security owner asks for it in place of a fresh review (never asked unasked):\nquestion: ${question}\nheader: ${LOST_HEADER}\noptions: ${LOST_OPTIONS.join(" / ")}\ndescriptions: ${descriptions.map((d) => `"${d}"`).join(" / ")}${findings.length ? `\nEvery problem Security stored, in full:\n${worstFirst(findings).map((f) => `- ${plainText(f, 0)}`).join("\n")}` : ""}`);
+        continue;
+      }
+      // Lost before copies, with a run the board read since (its copy keeps `countable` false): the same fresh
+      // review closes it.
+      if (prior && lostAll.length) {
+        delete st.security;
+        res.problems.push(lostText((st.refused || []).filter((x) => !x.cleared).map((x) => finding(x) || x.first), ""));
+        continue;
+      }
       if (lost) {
         delete st.security;
         const head = `${at} changes security-domain paths (${listed(hit)}) with no Security verdict on them: `;
@@ -1556,7 +1846,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         const stop = `${head}Security review ${id} on its code was stopped by the builder before its verdict (Claude Code's record)`;
         const keptNote = answer.kept ? `; the owner chose Keep locked ${when(answer.kept)}` : "";
         if (lostAll.length > 1 && lostAll.every((d, j) => kills[j] || ledgerId(d) === cleared)) {
-          res.problems.push(`${head}${lostAll.length} Security reviews on its code were stopped by the builder (${lostAll.map(ledgerId).join(", ")}); the owner's Unlock clears one per piece, so this piece stays locked`);
+          res.problems.push(`${head}${lostAll.length} Security reviews on its code were stopped by the builder (${lostAll.map(ledgerId).join(", ")}); a record review clears one per piece, so this piece stays locked`);
         } else if (lostAll.length > 1) {
           res.problems.push(why ? `${head}Security run ${id} on its code ${why}, and it is not the only lost review (${lostAll.map(ledgerId).join(", ")}), so the piece stays locked` : `${head}a Security run on its code (${id}) cannot be read (it has not returned, or its transcript is missing or changed), and it is not the only one (${lostAll.map(ledgerId).join(", ")}); if it is still running, wait for it; if it never returns it counts as a second lost review, and the piece stays locked`);
         } else if (!kills[i] && why) {
@@ -1564,7 +1854,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         } else if (!kills[i]) {
           res.problems.push(`${head}a Security run on its code (${id}) cannot be read (it has not returned, or its transcript is missing or changed); wait for it, or ${dispatchIt}`);
         } else if (read.problem) {
-          res.problems.push(`${stop}, and ${read.problem}: no Unlock clears it, so this piece stays locked`);
+          res.problems.push(`${stop}, and ${read.problem}: nothing clears it, so this piece stays locked`);
         } else if (refusal) {
           res.problems.push(refusalText());
         } else if (!laterFull.length) {
@@ -1572,13 +1862,13 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         } else if (!good) {
           res.problems.push(`${stop}. Full review ${laterFull[0].id} has since said "holds". Next a record review: dispatch harteburn:security with exactly the prompt ${cmd} --record-prompt ${id} ${laterFull[0].id}\` prints, let it finish (a stopped one locks the piece for good), then render the board again${keptNote}`);
         } else {
-          res.problems.push(`${stop}. Full review ${laterFull[0].id} and record review ${good.id} have since said "holds". Ask the owner with AskUserQuestion exactly the question, header, options and descriptions ${cmd} --unlock-question ${rec.id} ${p.n} ${id} ${good.id}\` prints, with no other text (an answer an agent fills in never counts)${keptNote}`);
+          res.problems.push(`${stop}. Full review ${laterFull[0].id} and record review ${good.id} have since said "holds", but the owner chose Keep locked ${when(answer.kept)}, so this piece stays locked`);
         }
         continue;
       }
       const shown = (text) => (res.shown[p.n] = text + stoppedText(stopped));
       // Stored with the pass, so a witnessed close keeps both the line and the one-per-piece count.
-      const keep = (s) => { if (stopped) s.stopped = { run: stopped.run, killed: stopped.killed, unlocked: stopped.unlocked, ...(stopped.record && { record: stopped.record }) }; else delete s.stopped; };
+      const keep = (s) => { if (stopped) s.stopped = { run: stopped.run, killed: stopped.killed, unlocked: stopped.unlocked, ...(stopped.record && { record: stopped.record }), ...(stopped.notice && { notice: stopped.notice }) }; else delete s.stopped; };
       if (refusal) {
         delete st.security;
         res.problems.push(refusalText());
@@ -1587,7 +1877,7 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       // What the board saw stays, until a table path changes after the verdict's head. It counts only
       // while the ledger still has that Security run for this record, and, while its transcript still
       // exists, only if the transcript still says the same (a stamp typed into the store is refused).
-      if (st.security && covers(st.security.head) && sameLocal(st.security) && stampHolds(root, rec, st.security, ledger, env)) {
+      if (st.security && covers(st.security.head) && sameLocal(st.security) && (!warned.length || warns(all.find((x) => x.id === st.security.dispatch))) && stampHolds(root, rec, st.security, ledger, env, stamps)) {
         // The board's own witness that it read the evidence while the record was past /done: only
         // then may Claude Code's later cleanup of the transcripts leave the pass standing.
         if (closedNow(rec) && evidenceOnDisk(st.security, ledger) && !st.security.closed_seen) {
@@ -1601,10 +1891,15 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
         continue;
       }
       delete st.security;
-      if (!hit.length) continue;
+      if (!hit.length && !warned.length) continue;
       // No open refusal is left here unaccepted: a holds that names fewer was refused above.
-      const v = covering.find((x) => x.word === "holds" && honest(x)) || covering.find((x) => accepted(x));
+      const v = covering.find((x) => x.word === "holds" && honest(x) && warns(x)) || covering.find((x) => accepted(x) && warns(x));
       if (!v) {
+        const unwarned = warned.length && covering.find((x) => x.word === "holds" && honest(x));
+        if (unwarned) {
+          res.problems.push(`${at}: Security review ${unwarned.id} holds, but its prompt does not name the earlier fixes this range touches (${listed(warned.filter((w) => !(unwarned.warned || []).some((y) => y.id === w.id && y.first === w.first)).map((w) => w.id))}), so it does not count here: ${dispatchIt}`);
+          continue;
+        }
         // When a holds covers HEAD's commits and only files on disk are new to it, name them: an untracked
         // file under a `**` row otherwise blocks the piece with no word of why (a forked repo's board, 2026-12-01).
         const tip = end ? "" : commitOf(root, "HEAD");
@@ -1631,7 +1926,9 @@ export function securityCheck(root, rec, stamps, ledger, { env = process.env, lo
       res.problems.push(`${at}: the board could not read its diff (git failed): it stays refused until it can`);
     }
   }
+  if (stamps && !Object.keys(stamps.clicks || {}).length) delete stamps.clicks;
   return res;
+  }
 }
 
 /** The dispatch `d` was given a prompt that was never canonical: its transcript is readable, its meta
@@ -1646,9 +1943,9 @@ function narrowedRun(d, ledger, env) {
     const { prompt } = transcriptFacts(tp);
     if (prompt == null || createHash("sha256").update(prompt).digest("hex") !== d.prompt_sha256) return false;
     const base = /--base\s+([0-9a-f]{40}(?:[0-9a-f]{24})?)\b/.exec(prompt)?.[1], head = /--head\s+([0-9a-f]{40}(?:[0-9a-f]{24})?)\b/.exec(prompt)?.[1];
-    const local = promptLocal(prompt), refused = promptRefused(prompt);
+    const local = promptLocal(prompt), refused = promptRefused(prompt), warned = promptWarned(prompt);
     // A record review's prompt is fixed too: a steered one is lost, never narrowed (Security F2 on a193c05).
-    return !(base && head && local && refused && prompt === securityPrompt(base, head, local, refused)) && !parseRecordPrompt(prompt, env);
+    return !(base && head && local && refused && warned && prompt === securityPrompt(base, head, local, refused, warned)) && !parseRecordPrompt(prompt, env);
   } catch {
     return false;
   }
@@ -1674,7 +1971,7 @@ function lostWhy(d, ledger, env) {
 }
 const when = (ts) => `${String(ts).slice(0, 16).replace("T", " ")} UTC`;
 /** The piece line's words for an unlocked stopped review; a click on the old short question has no record review. */
-const stoppedText = (x) => (x ? ` · security: review ${x.run} stopped by the builder ${when(x.killed)}; ${x.record ? `record review ${x.record} holds; ` : ""}owner unlocked ${when(x.unlocked)}` : "");
+const stoppedText = (x) => (x ? ` · security: review ${x.run} stopped by the builder ${when(x.killed)}; ${x.record ? `record review ${x.record} holds; cleared ${when(x.unlocked)}` : `owner unlocked ${when(x.unlocked)}`}` : "");
 
 /**
  * When Claude Code recorded that dispatch `d` was stopped, and which session folder holds it: in its own
@@ -1741,8 +2038,42 @@ function clicked(root, row, form, env, parsed = new Map()) {
   if (Object.keys(ans).length !== 1 || !form.options.includes(ans[form.question])) return null;
   return { ts, word: ans[form.question] };
 }
+// The board's own copies of the owner's clicks (PRD-RC-SECURITY-16 A'), for the record securityCheck is
+// judging: `stamps.clicks[<ledger row id>]`, kept the first time a click is read, so Claude Code's
+// cleanup of the session transcript never takes an Accept, Unlock, Count it or Keep locked back.
+let CLICKS = null, CLICK_BOARD = null;
+function withClicks(store, board, f) {
+  const was = [CLICKS, CLICK_BOARD];
+  [CLICKS, CLICK_BOARD] = [store || null, board];
+  try { return f(); } finally { [CLICKS, CLICK_BOARD] = was; }
+}
+/** A stored click for `row`, only while its ledger row names the same transcript, under the projects dir
+ * and outside any subagent's folder, and that file is gone: a present transcript is always read afresh. */
+function storedClick(row, env) {
+  const c = CLICKS && row?.id && row.board === CLICK_BOARD ? CLICKS[row.id] : null;
+  const tp = String(row?.transcript || ""), projects = projectsDir(env);
+  if (!c || c.event !== row.event || c.transcript !== tp || !underLexically(projects, tp) || relative(resolve(projects), resolve(tp)).split(/[\\/]/).includes("subagents") || existsSync(tp)) return null;
+  return c;
+}
+/** The owner's answer on the one-question dialog `row` points at, or "" (the seat gate's refusal wording). */
+export function answerOf(root, row, env = process.env) {
+  const a = personAnswered(root, row, env, new Map())?.ans || {};
+  return Object.keys(a).length === 1 ? String(Object.values(a)[0]) : "";
+}
+export { withClicks };
 /** What a person answered in the main-session dialog a hook row points at, whatever it asked: { qs, ans, ts } or null. */
 function personAnswered(root, row, env, parsed) {
+  const fresh = answeredIn(root, row, env, parsed);
+  if (fresh && CLICKS && row?.id && row.board === CLICK_BOARD && !CLICKS[row.id])
+    CLICKS[row.id] = { event: row.event, word: String(fresh.ans?.[fresh.qs?.[0]?.question] ?? ""), ts: fresh.ts, question: String(fresh.qs?.[0]?.question ?? ""), qs: fresh.qs, ans: fresh.ans, transcript: String(row.transcript || ""), stored_at: new Date().toISOString() };
+  if (fresh) return fresh;
+  const c = storedClick(row, env);
+  return c ? { qs: c.qs, ans: c.ans, ts: c.ts } : null;
+}
+/** What a person answered in the main-session dialog `row` ({ transcript, tool_use_id }) points at, read fresh from
+ * the transcript: { qs, ans, ts } or null. /attack's start reads the owner's Yes this way (rc-security piece 18). */
+export const ownerAnswered = (root, row, env = process.env) => answeredIn(root, row, env, new Map());
+function answeredIn(root, row, env, parsed) {
   const projects = projectsDir(env);
   const tp = String(row?.transcript || "");
   if (!row?.tool_use_id || !inside(projects, tp) || relative(projects, tp).split(/[\\/]/).includes("subagents")) return null;
@@ -1805,7 +2136,7 @@ const leaves = (x) => (x && typeof x === "object" ? Object.entries(x).flatMap(([
  * fixed start (`3 got| `), in printable ASCII, so no text in it can pose as another item. With `commits`
  * false, commits lost since are no problem (past a witnessed close).
  */
-function readStopped(root, d, env, { commits = true } = {}) {
+function readStopped(root, d, env, { commits = true, ledger } = {}) {
   const id = ledgerId(d), { ts: killed, dir } = killedAt(d, env);
   if (!killed) return { problem: "Claude Code's record shows no stop of it" };
   const { tp, gone } = stoppedFile(d, dir);
@@ -1817,11 +2148,22 @@ function readStopped(root, d, env, { commits = true } = {}) {
   try { lines = raw.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)); } catch { return { problem: "its transcript has a line that does not parse" }; }
   const { prompt, steered } = transcriptFacts(tp, { stopped: true });
   const base = /--base\s+(\w+)/.exec(prompt ?? "")?.[1], head = /--head\s+(\w+)/.exec(prompt ?? "")?.[1];
-  const local = promptLocal(prompt ?? ""), refused = promptRefused(prompt ?? "");
-  if (!FULL.test(base) || !FULL.test(head) || !local || !refused || prompt !== securityPrompt(base, head, local, refused) || createHash("sha256").update(prompt).digest("hex") !== d.prompt_sha256) return { problem: "its transcript's prompt does not match its dispatch" };
+  const local = promptLocal(prompt ?? ""), refused = promptRefused(prompt ?? ""), warned = promptWarned(prompt ?? "");
+  if (!FULL.test(base) || !FULL.test(head) || !local || !refused || !warned || prompt !== securityPrompt(base, head, local, refused, warned) || createHash("sha256").update(prompt).digest("hex") !== d.prompt_sha256) return { problem: "its transcript's prompt does not match its dispatch" };
   if (steered) return { problem: "it was steered: someone's message reached it after its prompt" };
   if (lines.some((o) => [o?.timestamp, o?.attachment?.timestamp].some((t) => t != null && !(Date.parse(t) <= Date.parse(killed))))) return { problem: "a line in its transcript is dated after the stop" };
-  if (commits && !(exactStart(root, base) && exactCommit(root, head))) return { problem: "a commit it judged no longer exists" };
+  // The commit it judged: the typed head, as before (an amended-away commit still in git counts:
+  // PRD-STOPPED-REVIEW step 4); or, for a typo from before STOPPED_TYPO_UNTIL, the one the ledger's short head
+  // names, which must lie on this piece's line from its start to HEAD (PRD-RC-SECURITY-19 part a).
+  let judged = head, typed;
+  if (commits) {
+    if (!exactStart(root, base)) return { problem: "a commit it judged no longer exists" };
+    if (!exactCommit(root, head)) {
+      judged = typoHead(root, d, head, lines, ledger);
+      if (!judged || judged === base || !isAncestor(root, base, judged) || !isAncestor(root, judged, "HEAD")) return { problem: "a commit it judged no longer exists" };
+      typed = head;
+    }
+  }
 
   const ascii = (t) => t.replace(/[^\x20-\x7e]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
   const out = [], said = [], calls = new Map(), results = new Set();
@@ -1881,15 +2223,39 @@ function readStopped(root, d, env, { commits = true } = {}) {
     size += l.length + 1;
   }
   if (pages.length > RECORD.pages) return { problem: `its record is over ${RECORD.pages} pages, more than one run can read with care` };
-  return { killed, base, head, said, pages: pages.map((p, i) => [...p, `page ${i + 1} of ${pages.length}`].join("\n")) };
+  return { killed, base, head: judged, ...(typed ? { typed } : {}), said, pages: pages.map((p, i) => [...p, `page ${i + 1} of ${pages.length}`].join("\n")) };
+}
+// A stopped run's typed --head that never existed is excused only as a typo, and only before this date: after
+// it the dispatch refuses a head that is not a commit (part b), so a new typo is a bug, never a way to Unlock.
+export const STOPPED_TYPO_UNTIL = "2026-12-29T00:00:00.000Z";
+const TYPO_ROW_MS = 5000;
+/**
+ * The full commit a stopped run's mistyped `--head` meant, or "": the ledger's short head, written by the
+ * PostToolUse(Agent) hook, names exactly one object (objects only, never a ref), a commit; the typed head is no
+ * object at all and starts with that short id; the row is a background launch's (no minutes or tokens), dated
+ * at most 5 s after the run's prompt line, before STOPPED_TYPO_UNTIL, and the only row for its run.
+ */
+function typoHead(root, d, typed, lines, ledger) {
+  const short = String(d.head ?? ""), ts = Date.parse(String(d.ts ?? ""));
+  if (!/^[0-9a-f]{7,39}$/.test(short) || !FULL.test(String(typed)) || !typed.startsWith(short)) return "";
+  if (!(ts < Date.parse(STOPPED_TYPO_UNTIL)) || d.minutes != null || d.tokens != null) return "";
+  const first = lines.find((o) => o?.type === "user" && typeof o.message?.content === "string");
+  const lag = ts - Date.parse(String(first?.timestamp ?? ""));
+  if (!(lag >= 0 && lag <= TYPO_ROW_MS)) return "";
+  if (!Array.isArray(ledger) || ledger.filter((r) => r?.event == null && ledgerId(r) === ledgerId(d)).length !== 1) return "";
+  try { git(root, ["cat-file", "-e", "--end-of-options", typed]); return ""; } catch { /* no object: a typo */ }
+  let ids;
+  try { ids = git(root, ["rev-parse", `--disambiguate=${short}`]).split("\n").filter(Boolean); } catch { return ""; }
+  if (ids.length !== 1 || !FULL.test(ids[0])) return "";
+  return exactCommit(root, ids[0]);
 }
 const dispatchRow = (ledger, run) => (ledger || []).findLast((r) => r?.event == null && isSecurity(r?.role) && ledgerId(r) === run);
 /** The stopped run's record, as `--record` prints it: { pages } or { problem }. */
 export function recordPages(root, ledger, run, { env = process.env } = {}) {
   const d = dispatchRow(ledger, run);
   if (!d) return { problem: "no Security dispatch with that id is in this repo's ledger" };
-  const { pages, problem } = readStopped(root, d, env);
-  return problem ? { problem } : { pages };
+  const { pages, problem, head, typed } = readStopped(root, d, env, { ledger });
+  return problem ? { problem } : { pages, head, ...(typed ? { typed } : {}) };
 }
 
 /**
@@ -2007,7 +2373,7 @@ function evidenceOnDisk(seen, ledger) {
 // While the record is open, the evidence must still be on disk: a stamp plus typed ledger rows that
 // point at a missing transcript is refused (Security's fifth verdict). Past /done, Claude Code's
 // cleanup of old transcripts never reopens a finished piece.
-function stampHolds(root, rec, seen, ledger, env) {
+function stampHolds(root, rec, seen, ledger, env, stamps) {
   const id = rec.id;
   // `closed_seen`, never the record's typed status: the board saw the evidence after /done.
   const open = !(seen.closed_seen && closedNow(rec));
@@ -2023,8 +2389,9 @@ function stampHolds(root, rec, seen, ledger, env) {
     if (!acc) return false;
     if ((open || existsSync(String(acc.transcript || ""))) && !acceptances(root, id, ledger, { env }).some((x) => x.id === seen.accept)) return false;
   } else if (seen.verdict !== "holds") return false;
-  if (!existsSync(tp)) return !open;
-  const v = verdicts(root, id, ledger, { env }).find((x) => x.id === seen.dispatch);
+  // A transcript cleaned up after the board kept its copy keeps the pass, open or closed (PRD-RC-SECURITY-16).
+  const v = verdicts(root, id, ledger, { env, stamps }).find((x) => x.id === seen.dispatch);
+  if (!existsSync(tp)) return !open || (!!v && v.word === seen.verdict);
   return !!v && v.word === seen.verdict;
 }
 
@@ -2050,7 +2417,7 @@ if (process.argv[1] && startedDirectly() && process.argv[2] === "--prompt") {
   const given = String(process.argv[3] || "").toLowerCase(), tree = emptyTree(root);
   const start = base || (/^[0-9a-f]{12,}$/.test(given) && tree.startsWith(given) ? tree : "");
   const [id, n] = process.argv.slice(5, 7);
-  let local = [], refused = [];
+  let local = [], refused = [], warned = [];
   try {
     if (id != null) {
       if (!/^[\w.-]+$/.test(id) || !/^\d+$/.test(String(n))) throw new Error("bad id or piece");
@@ -2063,6 +2430,13 @@ if (process.argv[1] && startedDirectly() && process.argv[2] === "--prompt") {
       // The open refusals, from the board's own stamps (Architect on Security round 20).
       refused = (stamps.pieces[n].refused || []).filter((x) => !x.cleared && x.word === "does not hold").map((x) => ({ id: x.id, first: x.first }));
       if (refused.some((x) => !/^[\w-]+$/.test(x.id))) throw new Error("a stored refusal is malformed");
+      // The earlier pieces' cleared refusals this range touches, as the board reads them (PRD-RC-SECURITY-17b).
+      if (start && head) {
+        const dir = stateDir(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim());
+        let ledger = [];
+        try { ledger = readFileSync(join(dir, "ledger.jsonl"), "utf8").split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+        warned = warnedFor(root, rec, stamps, verdicts(root, id, ledger, { stamps }), Number(n), start, head);
+      }
     }
   } catch (e) {
     local = null;
@@ -2071,7 +2445,7 @@ if (process.argv[1] && startedDirectly() && process.argv[2] === "--prompt") {
   if (!start || !head || !local) {
     process.stderr.write("usage: board-security.mjs --prompt <the piece's start commit> <HEAD> [<record id> <piece>]; both must be commits in this repo\n");
     process.exitCode = 2;
-  } else process.stdout.write(securityPrompt(start, head, local, refused) + "\n");
+  } else process.stdout.write(securityPrompt(start, head, local, refused, warned) + "\n");
 }
 
 // PRD-STOPPED-REVIEW: `--record <run> <page>`, `--record-prompt <run> <later run>` and `--unlock-question
@@ -2084,7 +2458,7 @@ if (process.argv[1] && startedDirectly() && ["--record", "--record-prompt", "--u
     const ledger = readFileSync(join(dir, "ledger.jsonl"), "utf8").split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
     const run = mode === "--unlock-question" ? a[2] : a[0], d = dispatchRow(ledger, run);
     if (!d) throw new Error("no Security dispatch with that id is in this repo's ledger");
-    const read = readStopped(root, d, env);
+    const read = readStopped(root, d, env, { ledger });
     if (read.problem) throw new Error(`${run}: ${read.problem}`);
     if (mode === "--record") {
       const page = /^\d+$/.test(String(a[1])) && read.pages[Number(a[1]) - 1];
@@ -2106,6 +2480,21 @@ if (process.argv[1] && startedDirectly() && ["--record", "--record-prompt", "--u
     }
   } catch (e) {
     process.stderr.write(`board-security.mjs ${mode}: ${e.message}\n`);
+    process.exitCode = 2;
+  }
+}
+
+// PRD-RC-SECURITY-19 step 21: `--start-question <piece>` prints the Go question that starts a piece of this repo's
+// board, as /frame asks it at its end and the board asks it of a piece added after Slices. Only its answer, or exit 2.
+if (process.argv[1] && startedDirectly() && process.argv[2] === "--start-question") {
+  try {
+    const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
+    const rec = JSON.parse(readBoardFile(root, "board.json") ?? "null");
+    const p = /^\d+$/.test(String(process.argv[3])) && (rec?.pieces || []).find((x) => x?.n === Number(process.argv[3]));
+    if (!rec?.id || !p) throw new Error("this repo's board has no piece with that number");
+    process.stdout.write(startAsk(rec.id, p) + "\n");
+  } catch (e) {
+    process.stderr.write(`board-security.mjs --start-question: ${e.message}\n`);
     process.exitCode = 2;
   }
 }

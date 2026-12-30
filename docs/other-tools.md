@@ -7,7 +7,7 @@ Read [limitations](limitations.md) first. What survives depends on the tool.
 ## Why this works
 
 - **AGENTS.md is an open standard** (stewarded by the Agentic AI Foundation under the Linux Foundation) that Cursor, GitHub Copilot, Codex, Windsurf/Devin, Zed, Aider, Jules, Junie, Amp, opencode, Warp and others read at the start of every session. HarteBurn writes the way of working and the full brief into it.
-- **Independent subagents now exist** in Cursor (2.4 and later), Copilot in VS Code, Codex and, experimentally, Gemini CLI. Each runs in its own clean context, so the roles stay as blind to each other as they are in Claude Code.
+- **Independent subagents now exist** in Cursor (2.4 and later), Copilot in VS Code, Codex and, experimentally, Gemini CLI. The tools control how much context each subagent inherits. Check the tool's isolation settings when a review must exclude the coordinator's earlier conversation.
 - **The gate and the Prover's prompt builder are plain Node scripts in the repo.** They work no matter which tool wrote the code.
 
 ## What each tool gets
@@ -47,9 +47,26 @@ What it writes:
 | `.github/agents/harteburn-*.agent.md`, `.github/prompts/harteburn-*.prompt.md` | GitHub Copilot |
 | `.codex/agents/harteburn-*.toml` | Codex |
 | `GEMINI.md`, `.gemini/agents/harteburn-*.md` | Gemini CLI |
-| `scripts/harteburn/prove-prompt.mjs`, `scripts/harteburn/walkthrough.mjs` | `/prove` in every tool: builds the Prover's brief from the walkthrough and the diff only. **Known issue:** it also imports `board-security.mjs` and `paths.mjs`, which the export does not copy, so it does not run yet; use `node ~/ngentix/harteburn/scripts/prove-prompt.mjs` from a checkout ([limitations](limitations.md)) |
+| `scripts/harteburn/` | The `cursor`, `copilot`, `codex`, `gemini` and `tools` targets copy `prove-prompt.mjs`, `walkthrough.mjs`, `paths.mjs` and `prover-dispatch.mjs` together. The `agents-md` target writes instructions only. |
 
 The product repo also needs its own half, the same as for Claude Code: house rules, brief, gate. See [adding a product](adding-a-product.md).
+
+**Codex project trust.** Review the exported files and trust the project in Codex before using its registered agents. An untrusted project can still run the exported Node scripts while its project-local agent configuration is disabled. Trust persists for future sessions and can enable other project configuration, including MCP servers.
+
+## Check the exported Prover helper
+
+From the product repo root, substitute a PRD with a numbered acceptance walkthrough. The first command lists the steps. The second writes a before-build brief and prints its path.
+
+```sh
+node scripts/harteburn/prove-prompt.mjs path/to/PRD.md --list-steps
+node scripts/harteburn/prove-prompt.mjs path/to/PRD.md --mode before
+```
+
+For a CLI with no screens, add `--no-screens "CLI only, no graphical interface"` to the second command. After a build, `--mode after` also writes a dispatch prompt beside the brief as `<brief>.prompt`. It records the base and head commits and identifies changed files. Check that the working tree is clean so the diff and file hashes match the commit under test. See the [reference](reference.md) for evidence requirements.
+
+The exporter’s `--check` option compares files with the expected export. Run the helper itself to check that it loads and generates a brief.
+
+**Dispatch the Prover.** Before a build, send `Read <brief path> and follow it.` After a build, read `<brief path>.prompt` and send its entire contents verbatim to `harteburn-prover`. Add no summary or commentary. If the generator fails or the prompt cannot be read, report the error and stop.
 
 ## Keep it in step
 
@@ -64,4 +81,6 @@ The `harteburn-brief-compiler` role is exported too. Any tool with subagents can
 
 ## Status
 
-The export is built and tested: every role reaches every tool word for word, no Claude-only text leaks through, a team's own AGENTS.md is preserved, and stale exports are caught. **Running them inside Cursor, Copilot, Codex and Gemini has not been tried yet.** The file formats follow each tool's documentation as of 2026-10-14. Try one, then report back here.
+Standalone checks covered step listing and before-build brief generation for the Codex export on Windows and macOS. On macOS all five targets that include the helper also generated after-build prompts for a documentation change. The Codex export additionally generated a prompt for a code change with mutation evidence. These checks ran the Node scripts directly.
+
+Live Codex trials on macOS used a local Python application. A trusted CLI project invoked the registered Prover and passed the application's 11 tests. The formal verdict was blocked because the generated reader commands required pytest in a project using only unittest. In a separate controlled trial, an instrumented Prover reproduced the complete generated dispatch prompt byte for byte. The underlying plaintext dispatch was unavailable for independent inspection. Cursor, Copilot and Gemini have not been tried live.

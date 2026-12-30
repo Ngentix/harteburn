@@ -149,7 +149,7 @@ not sufficient.
 - for a screen a vendor or a vendor's customer sees, Product named its help topics, and they are true
 - a piece whose diff changes a security-domain path (the house rules' table) has a `harteburn:security` verdict that covers it, **holds**, or the owner's own click on **Accept** in the question the board's refusal prints (`acceptQuestion`: the finding in the board's own words, header `Accept`, options `Accept` / `Fix it first`). From 0.28.0 the owner accepts by that click only; an `accept piece <n>:` line typed before 2026-11-07 keeps counting, one typed later clears nothing. Commit first, then dispatch Security with exactly the prompt the command in the board's refusal prints (`node <plugin>/scripts/board-security.mjs --prompt <the piece's start> HEAD`, with the record and piece when there are open refusals): copy it as printed. The board reads the verdict from the run's transcript and refuses Done without it, and a narrowed prompt does not count
 - each find tagged `regression of this diff? y/n`; a `y` or a `mistake` was fixed in its piece, never dropped
-- on a Team license: a Done-line or scope change has the product owner's `go piece n:`, an architecture-doc change the architecture owner's, and a risk accept is the security owner's (only theirs counts, on the board and at the push gate); see [Team seats](roles.md#team-seats)
+- on a Team license: a Done-line or scope change has the product owner's Go click on the Go question, an architecture-doc change the architecture owner's, and a risk accept is the security owner's (only theirs counts, on the board and at the push gate); see [Team seats](roles.md#team-seats)
 - the owner was asked before the full gate
 
 **A PRD is done when:**
@@ -191,6 +191,6 @@ Be honest about which is which:
 | Every dispatch is recorded (ledger) | The checklist format |
 | A done piece that changed a security-domain path has a Security verdict covering it (the board) | |
 | A regression of this diff cannot be dropped or blocked (the board) | |
-| On a Team license, the right seat signs off: the product owner's go for a Done-line or scope change, the architecture owner's for an architecture change, the security owner's accept (the board) | |
+| On a Team license, the right seat signs off: the product owner's Go click for a Done-line or scope change, the architecture owner's for an architecture change, the security owner's accept (the board) | |
 
 A push gate was built in 0.26.0, after a session in another repo pushed this one before its Prover and Security verdicts (2026-10-31): an agent's push needed both, covering what it pushed. The owner removed it on 2026-11-05, in 0.27.0: it obstructed development far more than it protected. Nothing holds a push now; the board's Done lock is where a missing verdict shows.

@@ -25,7 +25,7 @@ For a design partner's owner: the person who decides what your team builds. You 
 Set up our team charter. During this setup, commit nothing until I say so.
 
 1. Copy templates/charter.md from the installed HarteBurn plugin to docs/charter.md. The plugin is the folder that holds scripts/board-md.mjs: HarteBurn's session-start note gives that file's full path. Use only the path that note gives, never a copy inside this repo; if the note gives none, stop and tell me. If docs/charter.md exists, stop and tell me.
-2. Ask me for each blank in it, one at a time, and fill it in. Leave the blanks in the approval line: I fill those in myself.
+2. Ask me for each blank in it, one at a time, and fill it in. Leave the blanks in the approval line: you fill those in only after I approve the charter.
 3. In docs/_house-rules.md (create it if it is missing, and keep what is there), add these. Ask me who our product serves and how often we release:
    - Personas: each person our product serves, one clause each
    - Release cadence: per slice (each proven piece releases alone), train 3h (proven work waits 3 hours at most), or bundle (release when I say)
@@ -44,14 +44,10 @@ Set up our team charter. During this setup, commit nothing until I say so.
 ````
 
 4. Read both files. When they are right, tell Claude to commit them.
-5. Ask Claude to show you that commit and its id. Read that commit, then fill in the approval line at the end of `docs/charter.md` yourself: your name, the date, and that commit's id. Commit again.
-6. Run `/harteburn:frame` with the first thing you want built, and add: "Build nothing until I type the go." It ends with questions for you: answer its questions first. "I don't know, you choose" is a fine answer. Then ask Claude to show you the Done lines again. When you agree with them, tell Claude: "Save the Done lines, word for word, in `docs/first-piece.md`, commit it, and show me the commit's id." Write that id under the approval line in `docs/charter.md` and tell Claude to commit it. Then type this as the whole message:
+5. Ask Claude to show you that commit and its id, and read it. Claude then asks you "Approve this charter at commit `<id>`?", with the answers Go and Not yet. Choose Go when the charter is right: Claude fills in the approval line at the end of `docs/charter.md` with your name, the date and that commit's id, commits it, and shows you that commit. Not yet writes nothing; tell Claude what to change.
+6. Run `/harteburn:frame` with the first thing you want built. It ends with questions for you: answer its questions first. "I don't know, you choose" is a fine answer. Then ask Claude to show you the Done lines again. When you agree with them, tell Claude: "Save the Done lines, word for word, in `docs/first-piece.md`, commit it, and show me the commit's id." Write that id under the approval line in `docs/charter.md` and tell Claude to commit it. Frame ends by asking you the Go question; choose Go.
 
-   ```
-   go piece 1:
-   ```
-
-   The go is a record that you agreed, and it blocks nothing. It is kept on this computer. Only a go sent as your whole message is recorded: one in an agent's reply, in a file or inside a longer paste is not.
+   The go is a record that you agreed, and it blocks nothing. It is kept on this computer. Only your own click on the Go question is recorded: the same words in an agent's reply, in a file or in a message you send are not.
 
 Your setup time runs from the time you wrote down to the time of the commit that saved `docs/first-piece.md`, which git stamps. This prints it in your local time, with the id of the commit that saved `docs/first-piece.md`:
 

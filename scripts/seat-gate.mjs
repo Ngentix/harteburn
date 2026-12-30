@@ -1,49 +1,86 @@
-// The board's seat check (hb-seats-1 piece 4). On a Team license, a done piece whose Done lines,
-// scope or docs/architecture changed since it started needs the right seat's typed go. A risk
-// accept (typed, or an Accept click), and an Unlock click, count only from the security owner. Cloud, and a machine with no license, is unchanged.
-// A go or an accept counts only when the transcript shows the owner typed that one line, or clicked the
-// board's question, and the seats copied onto the row still verify.
+// The board's seat check (hb-seats-1 piece 4; the Go question, PRD-RC-SECURITY-19). On a Team license, a done
+// piece whose Done lines, scope or docs/architecture changed since it started needs the right seat's Go click on
+// the question the board shows now. A risk accept (an Accept click, or a typed one from before 2026-11-07), an
+// Unlock click and a Count it click count only from the security owner. Cloud, and a machine with no license,
+// is unchanged. A click counts only as Claude Code wrote it, and only while the seats copied onto its row verify.
 
-import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { readLicense } from "./login.mjs";
 import { licenseHome } from "./paths.mjs";
-import { acceptances, ownerTypedLines } from "./board-security.mjs";
-import { SEAT_PUBLIC_KEY, seatRefusal, seatVerdict, verifiedSeats } from "./seats.mjs";
+import { acceptances, withClicks, answerOf, goClicks, boardGit } from "./board-security.mjs";
+import { SEAT_PUBLIC_KEY, seatRefusal, seatVerdict, verifiedSeats, changeQuestion, changeInFull, archInFull, archQuestion, startQuestion } from "./seats.mjs";
 
-const git = (cwd, args) =>
-  execFileSync("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+// The board's own git (SAFE, filters off, no lazy fetch): a repo's filter driver or upload-pack never runs on a
+// render (Security on a9a5d5f..d3675ca, F1).
+const git = (cwd, args) => String(boardGit(cwd, args)).trim();
 
-function architectureChanged(root, from) {
-  if (!/^[0-9a-f]{40}$/i.test(String(from || ""))) return false;
+/** The docs/architecture pages changed since `from`, each with its blob id now ("deleted" when gone), sorted:
+ * [] when none, null when git cannot say (the change then counts, and no question can clear it). */
+function architectureFiles(root, from) {
+  if (!/^[0-9a-f]{40}$/i.test(String(from || ""))) return [];
   try {
-    const named = git(root, ["diff", "--name-only", "--end-of-options", from, "--", "docs/architecture"]);
-    const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "--", "docs/architecture"]);
-    return [named, untracked].join("\n").split("\n").some((l) => l === "docs/architecture" || l.startsWith("docs/architecture/"));
+    // A checkout nested under docs/architecture (mode 160000) is never read into: its own config could name a filter,
+    // so it is a change no Go can clear. Paths are the project folder's (--relative), as ls-files gives them
+    // (automated review of 9e1c1e2, high and medium).
+    // A gitlink in the base tree counts too, so one removed since is never hidden (automated review of 4194c3f).
+    if (git(root, ["ls-files", "-s", "-z", "--", "docs/architecture"]).split("\0").some((l) => l.startsWith("160000 "))) return null;
+    if (git(root, ["ls-tree", "-r", "-z", "--end-of-options", from, "--", "docs/architecture"]).split("\0").some((l) => l.startsWith("160000 "))) return null;
+    const named = git(root, ["diff", "--no-ext-diff", "--no-renames", "--ignore-submodules=dirty", "--relative", "--name-only", "-z", "--end-of-options", from, "--", "docs/architecture"]);
+    const untracked = git(root, ["ls-files", "-z", "--others", "--exclude-standard", "--", "docs/architecture"]);
+    const paths = [...new Set([named, untracked].join("\0").split("\0").filter((l) => l === "docs/architecture" || l.startsWith("docs/architecture/")))].sort();
+    // "deleted" only when the path is gone; anything else but a plain file (a link, a folder, a nested repo, a read
+    // error) makes the whole list null, so no Go clears it (automated review of 47b7205 F2, of c681ba0 F3).
+    const out = [];
+    for (const path of paths) {
+      let st;
+      try { st = lstatSync(join(root, path)); } catch (e) { if (e?.code === "ENOENT") { out.push({ path, blob: "deleted" }); continue; } return null; }
+      if (!st.isFile()) return null;
+      out.push({ path, blob: git(root, ["hash-object", "--no-filters", "--", path]) });
+    }
+    return out;
   } catch {
-    return true;
+    return null;
   }
 }
-
-function trustedGos(root, id, ledger, env) {
-  const said = new Map();
-  const out = [];
-  for (const row of ledger || []) {
-    if (row?.event !== "go" || row.board !== id || !Number.isInteger(row.piece)) continue;
-    if (!said.has(row.transcript)) said.set(row.transcript, ownerTypedLines(root, row.transcript, env));
-    const re = new RegExp(`^go\\s+piece\\s+${row.piece}\\s*:\\s*$`, "i");
-    if (said.get(row.transcript).some((t) => re.test(t.text))) out.push(row);
-  }
-  return out;
-}
+// The questions the board has shown for a piece (stamps.asked[n], sha256 of each, the last ASKED_CAP): a Go on
+// one it showed before is "an earlier Go"; one on text it never showed (a near miss) is nothing.
+const ASKED_CAP = 20;
+const sha = (t) => createHash("sha256").update(String(t)).digest("hex");
+const parsed = (json) => { try { const v = JSON.parse(json ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
 
 /**
  * Seat refusals for this render. `ledger` is the one Security should read: a Team accept that is
  * not the security owner's is taken out, so it cannot clear a verdict. The license is read from the
  * account's home and the key is the pinned one, never the environment's (F1, F2); tests pass both.
  */
-export function seatGate(root, rec, stamps, ledger, { env = process.env, now = Date.now(), home = licenseHome(), publicKey = SEAT_PUBLIC_KEY } = {}) {
+// Read inside the board's click copies (PRD-RC-SECURITY-16; Architect on d11c634): a seat's click whose session
+// transcript Claude Code has deleted is still judged, and refused aloud, as it was while readable.
+export function seatGate(root, rec, stamps, ledger, opts = {}) {
+  // The store is the seat gate's own too: it runs before securityCheck, which would make it (Prover 8-11, round 2).
+  if (stamps) stamps.clicks ||= {};
+  return withClicks(stamps?.clicks, rec?.id, () => seatGateIn(root, rec, stamps, ledger, opts));
+}
+
+/**
+ * The added pieces the owner's latest click on the Start question, as the board shows it now, says Go to
+ * (PRD-RC-SECURITY-19 step 19): a Set of piece numbers. Any license or none: the Start Go is a record.
+ */
+export function startGos(root, rec, stamps, ledger, { env = process.env } = {}) {
+  if (!root || !rec?.id) return new Set();
+  if (stamps) stamps.clicks ||= {};
+  return withClicks(stamps?.clicks, rec.id, () => {
+    const latest = new Map();
+    for (const c of goClicks(root, rec.id, ledger, { env })) {
+      const p = (rec.pieces || []).find((x) => x?.n === c.piece);
+      if (p && c.kind === "start" && c.question === startQuestion(rec.id, p)) latest.set(c.piece, c);
+    }
+    return new Set([...latest].filter(([, c]) => c.word === "Go").map(([n]) => n));
+  });
+}
+
+function seatGateIn(root, rec, stamps, ledger, { env = process.env, now = Date.now(), home = licenseHome(), publicKey = SEAT_PUBLIC_KEY } = {}) {
   const none = { problems: [], shown: {}, ledger };
   if (!root || !rec?.id) return none;
   let license = null;
@@ -53,7 +90,7 @@ export function seatGate(root, rec, stamps, ledger, { env = process.env, now = D
   const problems = [];
   const shown = {};
   const drop = new Set();
-  const gos = trustedGos(root, rec.id, ledger, env);
+  const gos = goClicks(root, rec.id, ledger, { env });
   for (const a of acceptances(root, rec.id, ledger, { env })) {
     if (a.via === "dialog") continue;
     const row = (ledger || []).find((r) => r?.id === a.id);
@@ -79,6 +116,15 @@ export function seatGate(root, rec, stamps, ledger, { env = process.env, now = D
     drop.add(row.id);
     problems.push(seatRefusal(`Piece ${row.piece}: an unlock needs the security owner`));
   }
+  // A Count it click closes reviews lost to transcript cleanup in place of a verdict (PRD-RC-SECURITY-16 B):
+  // only the security owner's counts, as an Unlock's (Security A7).
+  for (const row of ledger || []) {
+    if (row?.event !== "lost" || row.board !== rec.id) continue;
+    if (verifiedSeats({ org_id: orgId, seats: row.seats }, publicKey, now).some((s) => s.role === "security-owner")) continue;
+    drop.add(row.id);
+    // Another seat's readable Keep locked is taken out quietly, as Accept's Fix it first is; anything else aloud.
+    if (answerOf(root, row, env) !== "Keep locked") problems.push(seatRefusal(`Piece ${row.piece}: counting lost Security reviews needs the security owner`));
+  }
   for (const p of rec.pieces || []) {
     const finished = ["done", "dropped"].includes(p.state);
     const open = p.state === "doing";
@@ -87,21 +133,48 @@ export function seatGate(root, rec, stamps, ledger, { env = process.env, now = D
     if (!base) continue;
     // A hand edit to Done lines is refused while the piece is still open. Scope and
     // architecture are held when the piece is stamped done.
+    const files = finished ? architectureFiles(root, base.arch) : [];
     const changes = {
       doneLines: JSON.stringify(rec.done_when ?? []) !== base.done,
       scope: finished && JSON.stringify(rec.scope ?? []) !== base.scope,
-      architecture: finished && architectureChanged(root, base.arch),
+      architecture: files === null || files.length > 0,
     };
     if (open && !changes.doneLines) continue;
-    const rows = gos.filter((g) => g.piece === p.n);
-    const go = rows.length ? { seats: rows.flatMap((g) => g.seats || []) } : null;
-    const verdict = seatVerdict({ license, publicKey, now, piece: p.n, changes, go });
+    if (!changes.doneLines && !changes.scope && !changes.architecture) continue;
+    // The questions as the board shows them now: a Go counts only on the same text (its Ref).
+    const asks = {
+      product: changes.doneLines || changes.scope
+        ? changeQuestion(rec.id, p.n, {
+          done: changes.doneLines ? { before: parsed(base.done), now: rec.done_when ?? [] } : null,
+          scope: changes.scope ? { before: parsed(base.scope), now: rec.scope ?? [] } : null,
+        })
+        : null,
+      architecture: files?.length ? archQuestion(rec.id, p.n, files) : null,
+    };
+    // Everything each question binds, whole, printed under it on the seat holder's machine.
+    asks.full = {
+      ...(asks.product && { "product-owner": changeInFull({
+        done: changes.doneLines ? { before: parsed(base.done), now: rec.done_when ?? [] } : null,
+        scope: changes.scope ? { before: parsed(base.scope), now: rec.scope ?? [] } : null,
+      }) }),
+      ...(asks.architecture && { "architecture-owner": archInFull(files) }),
+    };
+    let shownBefore = [];
+    if (stamps) {
+      const asked = (stamps.asked ||= {});
+      const mine = Array.isArray(asked[p.n]) ? asked[p.n] : [];
+      for (const q of [asks.product, asks.architecture].filter(Boolean)) if (!mine.includes(sha(q))) mine.push(sha(q));
+      asked[p.n] = mine.slice(-ASKED_CAP);
+      shownBefore = asked[p.n];
+    }
+    const clicks = gos.filter((g) => g.piece === p.n).map((g) => ({ ...g, shown: shownBefore.includes(sha(g.question)) }));
+    const verdict = seatVerdict({ license, publicKey, now, piece: p.n, changes, asks, clicks });
     problems.push(...verdict.problems);
     if (verdict.shown) shown[p.n] = verdict.shown;
   }
   return {
     problems,
     shown,
-    ledger: drop.size ? (ledger || []).filter((r) => !((r?.event === "accept" || r?.event === "unlock") && drop.has(r.id))) : ledger,
+    ledger: drop.size ? (ledger || []).filter((r) => !(["accept", "unlock", "lost"].includes(r?.event) && drop.has(r.id))) : ledger,
   };
 }

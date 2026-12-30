@@ -83,6 +83,7 @@ files every run loads stay short (rc-steward, jg 2026-10-28). Grouped by the fil
 - **`--ruling` refuses a ruling with no stored values or readers** (retro 2026-10-25, jg ratified Change 3).
 - **The second dispel of one step: no third automatic round** (retro 2026-10-21, jg ratified): FEA-CC-452's guards went 6 and 5 rounds.
 - **Three verdicts** (retro 2026-10-23, jg ratified).
+- **Deletes and merges, tested before Build, when the house rules say so** (retro 2026-12-17, connector-cloud, a client go-live, owner ratified Change 2): The client's people deleted a deal our flow wrote and the orders flow was down 2.5 h; no walkthrough had a deleted or merged record. The plugin carries the project's rule into the Prover's before-brief and charter; the board does not read the Prover's report for the line (the ledger holds no report text), so the skill sends the Prover back for it.
 
 ## skills/handoff/SKILL.md
 
@@ -126,4 +127,6 @@ files every run loads stay short (rc-steward, jg 2026-10-28). Grouped by the fil
 - **A timebox per slice; past 2×, offer the owner a cut** (retro 2026-10-21): FEA-CC-452's Build had none and ran ≈ 57 h; the cut came from the owner, "inordinately long".
 - **A started piece keeps its scope; each 2× of its price stops it** (retro 2026-10-25, jg ratified): KIT-001's piece 12 ran 2,208 of 120 min after three owner-approved items joined its card.
 - **An item that waits on an owner act is refused until a Yours line names it** (retro 2026-10-25).
+- **Done lines follow releases** (retro 2026-12-17, connector-cloud, a client go-live, owner ratified Change 1): a 12-16 scope cut moved "re-judging and the small items" to "the next release" and changed no Done line, so 9 of 13 lines at the Done review described work never built, while v0.122.0 and v0.123.0 shipped with no Done line of their own. A release tag is refused unless a Done line names it, and a line naming an earlier released version is done or moved by a scope entry (RELEASE_RULES_FROM 2026-12-18; hook `release-tag`, board `releaseRefusals`).
+- **A fix of something slow or broken names its measured cause; no push skips the pre-push checks** (retro 2026-12-29, connector-cloud v0.126.0, staff ratified Changes 2 and 3): a speed fix was built on a cause seen only on our test store, and the client's run stayed at 11 s; a branch was pushed once with `--no-verify`. The board refuses the started piece without `cause` (records opened from 2026-12-29); the hook `no-verify` refuses the push.
 - **Build and go-live are two records** (retro 2026-12-10, owner ratified): a client objective's Done lines all waited on the client's switch-on, so Done could not pass for weeks; the board refuses such a line on a record without `go_live: true` (SPLIT_RULES_FROM).

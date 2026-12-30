@@ -1,6 +1,6 @@
 # Ngentix HarteBurn
 
-**An independent team inside every Claude Code session at Ngentix.** Install with `harteburn@ngentix`. The hosted board and subscriptions live at [harteburn.ngentix.ai](https://harteburn.ngentix.ai). The plugin stays free and works offline.
+**An independent team inside every Claude Code session at Ngentix.** Install with `harteburn@ngentix`. The hosted board and subscriptions live at [harteburn.ngentix.ai](https://harteburn.ngentix.ai). The plugin stays free and works offline. Once a day it checks each repo's tracked `package-lock.json` and `Cargo.lock` against osv.dev and CISA's list of exploited flaws; only public, unscoped package names and versions are sent, and a match is told to you in the session. To turn it off: `"keep_current": "off"` in the repo's `.harteburn/settings.json`, or in `~/.claude/harteburn/settings.json` for every repo.
 
 HarteBurn gives every Claude Code session a team of independent reviewers and a working knowledge of the product being built. Every PRD, build and bug is checked against that project's architecture and our settled decisions. Someone other than the builder proves it before it reaches the owner. The owner reviews finished, verified work and answers only the decisions that matter. We ship higher-quality work faster, with less rework and no new tech debt, in every product we build.
 
@@ -51,7 +51,7 @@ Start a new session. It opens with HarteBurn's way of working, and, in a repo th
 | 6. A second product | Built. Connector Cloud was first. A second product has its own house rules, a compiled brief, and the brief gate. The steps are [Adding a product](docs/adding-a-product.md). It does not yet have the twenty-question answer key; Connector Cloud's is the one that has been scored |
 | 7. The saved workflow | Built. `/harteburn:prd-panel` is the one command: Product, Architect and Prover in parallel and blind, then the Architecture Lead's one table. [The command](skills/prd-panel/SKILL.md) |
 | 8. The push gate | Built 0.26.0, removed 0.27.0 (jg 2026-11-05: it obstructed development far more than it protected). Nothing holds a push; the board still records every verdict, and a new session takes out the pre-push hook it installed. [The push gate](docs/reference.md#the-push-gate) |
-| 9. Team seats | Built 0.26.0, not active yet: no seat verifies until the production signing key ships. On a Team license the board checks each seat's typed `go piece n:` and Accept click. [Team seats](docs/roles.md#team-seats) |
+| 9. Team seats | Built 0.26.0, not active yet: no seat verifies until the production signing key ships. On a Team license the board checks each seat's Go click on the Go question and Accept click; no typed line counts (0.29.0). [Team seats](docs/roles.md#team-seats) |
 
 
 Changes: [CHANGELOG](CHANGELOG.md).

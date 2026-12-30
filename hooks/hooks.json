@@ -52,7 +52,10 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" steward gate", "timeout": 130 }
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" steward gate", "timeout": 130 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" release-tag", "timeout": 10 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" no-verify", "timeout": 10 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" attack-guard", "timeout": 10 }
         ]
       },
       {
@@ -65,6 +68,12 @@
         "matcher": "AskUserQuestion",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" design-ask", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit|Read|Grep|Glob",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" attack-guard", "timeout": 10 }
         ]
       }
     ],
@@ -97,7 +106,8 @@
       {
         "matcher": "AskUserQuestion",
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" unlock", "timeout": 10 }
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" unlock", "timeout": 10 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/harteburn-hook.mjs\" attack-approve", "timeout": 10 }
         ]
       },
       {

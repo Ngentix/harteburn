@@ -81,7 +81,7 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
      read-only production read of its setting, before Build, and each new account's one record read
      with its real sign-in (the canary's, or the test account's) before any slice depends on it. A
      setting that is off is a found row, its fix an owner act on Yours.
-   - **A new provider** (the record's `providers`, set at Frame) widens Ready to 60 min: the Architect's real sign-in, list and write per Done-line resource (its charter), before Slices (the board refuses Slices without them). The write goes only to a test or sandbox account the owner names, before the write, in a message of their own (`test account <provider>: <account>`) or a click; never a customer's or production account.
+   - **A new provider** (the record's `providers`, set at Frame) widens Ready to 60 min: the Architect's real sign-in, list and write per Done-line resource (its charter), before Slices (the board refuses Slices without them). The write goes only to a test or sandbox account the owner names, before the write, by a click on the Test account question; never a customer's or production account.
    - **The load-bearing design**: the Architect names the one part that is (a new mechanism, a
      changed contract). Only that part goes through the full PRD panel; the rest goes to the owner
      with the Prover's derived tests.
@@ -102,6 +102,7 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
    Each screen it changes goes in `screens`, for Done's fidelity check.
    **Give Build a timebox per slice** (the build beat's `timebox`, from the slices' sizes) and,
    past 2×, offer the owner a cut.
-5. Report: the checklist, the Frame's numbers and the slices. Then start the first slice. **A started
+5. Report the checklist, Frame numbers and slices; ask the Go question
+   `node <plugin>/scripts/board-security.mjs --start-question 1` prints; start slice 1. **A started
    piece keeps its scope**; a production fix is its own piece, `kind:
    "prod-fix"`; an item that waits on an owner act sets `owner_act`. The board names each format.

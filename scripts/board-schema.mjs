@@ -9,7 +9,7 @@
 // items in beat `prd` never rendered. The page showed 0 minutes for every beat.
 
 import { randomBytes } from "node:crypto";
-import { seatSnapshot } from "./seats.mjs";
+import { seatSnapshot, startAsk } from "./seats.mjs";
 import { roleOf } from "./paths.mjs";
 import { markdownTables } from "./walkthrough.mjs";
 import { accountQuestion, ACCOUNT_NAME, PROVIDER_NAME, ACCOUNT_HEADER, ACCOUNT_OPTIONS, ACCOUNT_DESCRIPTIONS } from "../hooks/harteburn-hook.mjs";
@@ -68,7 +68,9 @@ export const KEYS = {
     // `holds_back`: a piece added after Slices says what it delays and by how long ("<what> by ~N h").
     "holds_back",
     // `prover_before` "skipped: <owner, YYYY-MM-DD>": the owner's dated call to build a code piece with no Prover run before it.
-    "prover_before"],
+    "prover_before",
+    // `cause`: what the client's own run shows is slow or broken (CAUSE_RULES_FROM).
+    "cause"],
   // `replans`: [{at: "<who> YYYY-MM-DD", timebox, why}], a beat's new timebox once it runs past 2×
   // (retro 2026-10-28, jg ratified Change 1).
   beat: ["key", "timebox", "used", "state", "started_at", "ended_at", "replans"],
@@ -106,6 +108,14 @@ export const DESIGN_RULES_FROM = "2026-10-28";
 /** Records opened from this date: a Done line's `earliest` says what the proof waits for (`waits_for`);
  * a line whose proof exists at release has no `earliest` (jg 2026-10-27). */
 export const WAITS_RULES_FROM = "2026-10-28";
+// A piece added after Slices that started on or after this needs the owner's Go click on the Start question; one
+// started before keeps its hand-written dated "go" (PRD-RC-SECURITY-19 ruling 6: old boards stay green). Set to
+// noon UTC on the day 0.29.0 was built, after piece 19 of rc-security started (05:28); no hand-written go is written after it.
+export const ADDED_GO_UNTIL = "2026-12-29T12:00:00.000Z";
+/** The highest piece number the board stamped as started before `iso` (0 when none). */
+export const existedBy = (stamps, iso) => Math.max(0, ...Object.entries(stamps?.pieces || {})
+  .filter(([, v]) => Date.parse(String(v?.started_at ?? "")) < Date.parse(iso)).map(([k]) => Number(k)).filter(Number.isInteger));
+export const addedRefusal = (n) => `Piece ${n} was added after Slices without the owner's Go: ask them the Go question the board prints.`;
 /** Records opened from this date: a beat's replan is dated and carries a timebox (retro 2026-10-28, jg
  * ratified Change 1: beats ran past 2× with no replan in 5 retros). Its 2× stop was made informational
  * by jg 2026-11-16: the beat table shows "⚠ over 2×", never a refusal. */
@@ -133,6 +143,61 @@ export const untold = (i) => isFind(i) && OPEN.includes(i?.state) && !String(i?.
  * "Before" and names the piece, dispatched before the piece ended, or with the owner's dated skip
  * (`prover_before`). Retro 2026-11-19, jg ratified Change 3: a product's colour fix (piece 11) skipped
  * that run, and the builder's own guard let 10 of 12 spellings through. */
+/** Records opened from this date: Done lines follow releases (retro 2026-12-17, connector-cloud
+ * a client go-live, owner ratified Change 1). A 12-16 scope change cut work to "the next
+ * release" but changed no Done line, so 9 of 13 lines at the Done review described work never built,
+ * while v0.122.0 and v0.123.0 shipped with no Done line of their own. A Done line names the release that
+ * proves it by putting the tag ("v0.124.0") in its `text`. A release tag is refused unless at least one
+ * Done line names it; once a later version is tagged, a line naming an earlier released version is done,
+ * or moved: "dropped", its `evidence` saying where it went, and a scope entry naming "Done line <n>". */
+export const RELEASE_RULES_FROM = "2026-12-18";
+/** Records opened from this date: a piece that fixes something slow or broken starts only with its cause
+ * measured on a client's run (retro 2026-12-29, connector-cloud v0.126.0, staff ratified Change 2: a
+ * speed fix was built on a cause seen only on our test store, and the client's run stayed at 11 s). */
+export const CAUSE_RULES_FROM = "2026-12-29";
+const SLOW_OR_BROKEN = /\b(slow(er|ness|ly)?|speed|fast(er)?|fix(es|ed)?|bugs?|defects?|broken|breaks|fails|failing|crash(es|ed)?)\b/i;
+const MEASURED_CAUSE = /^production:\s*run\s+\S+\s+.*\d|^none:\s*\S.{7,}/i;
+const VERSION = /(?<![\w.])v(\d+)\.(\d+)\.(\d+)(?!\.?\d|[\w-])/g;
+/** The release versions ("v1.2.3") a text names. A pre-release ("v1.2.3-rc1") or a longer number is none. */
+export const versionsIn = (text) => [...String(text ?? "").matchAll(VERSION)].map((m) => `v${m[1]}.${m[2]}.${m[3]}`);
+/** Is `t` a plain release tag, "v<major>.<minor>.<patch>"? */
+export const isReleaseTag = (t) => /^v\d+\.\d+\.\d+$/.test(String(t ?? ""));
+/** Compares two release tags by number: negative when `a` is earlier. */
+export const cmpVersion = (a, b) => {
+  const x = String(a).slice(1).split(".").map(Number), y = String(b).slice(1).split(".").map(Number);
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};
+/**
+ * Done lines against releases, for a record opened from RELEASE_RULES_FROM. `tags`: the repo's release
+ * tags. `tag`: the release being tagged now (the hook, before `git tag`/`git push`), which needs a Done
+ * line naming it. Without `tag`, the board's render: the latest of `tags` is the release whose Done
+ * review may still be pending; every earlier released version's lines are done or moved.
+ */
+export function releaseRefusals(rec, { tag, tags = [] } = {}, { stamps } = {}) {
+  const out = [];
+  if (!rec?.title || String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10) < RELEASE_RULES_FROM) return out;
+  const lines = rec.done_when || [];
+  const released = [...new Set((tags || []).filter(isReleaseTag))];
+  if (tag && !lines.some((d) => versionsIn(d?.text).includes(tag))) {
+    out.push(`No Done line names ${tag}: every release names the Done lines it proves. Put "${tag}" in the text of each line this release proves (a release that proves none is not this objective's: tag it after this record closes)`);
+  }
+  const latest = tag || released.slice().sort(cmpVersion).at(-1);
+  if (!latest) return out;
+  const scopeText = (rec.scope || []).map((s) => `${s?.change || ""} ${s?.what || ""} ${s?.why || ""}`).join("\n");
+  lines.forEach((d, k) => {
+    const n = k + 1;
+    const early = versionsIn(d?.text).filter((v) => released.includes(v) && cmpVersion(v, latest) < 0);
+    if (!early.length || d.state === "done") return;
+    const where = `Done line ${n} names ${early.join(", ")}, released before ${latest}`;
+    const named = new RegExp(`\\bDone line ${n}\\b`, "i").test(scopeText);
+    if (d.state === "dropped") {
+      if (!String(d.evidence || "").trim() || !named) out.push(`${where}, and is dropped without saying where it went: its "evidence" names where it went ("moved to v0.125.0", "moved to record X"), and a scope entry names "Done line ${n}"`);
+      return;
+    }
+    out.push(`${where}, and is still ${d.state || "todo"}: prove it (state "done" with its evidence), or move it by a scope entry (state "dropped", "evidence" naming where it went, and a scope entry naming "Done line ${n}")`);
+  });
+  return out;
+}
 export const PROVER_BEFORE_FROM = "2026-12-08";
 const PROVER_SKIPPED = /^skipped\s*:\s*[^\s\d,][^,]*?,?\s+\d{4}-\d{2}-\d{2}\b/i;
 /** Does a run's purpose start "Before" and name piece `n`? "Before: piece 3", "before: pieces 2, 3 and 5", "Before: pieces 1-3". */
@@ -206,9 +271,11 @@ const PROVEN = new RegExp(`^(${PROVEN_WHERE.join("|")})\\s*:\\s*\\S`, "i");
  * board's top and exits 1, so the Tech Lead's own command fails until the record is put right.
  * `code(n)`: did piece n change code (board-security.mjs codeChanged)? Without it, every piece counts.
  */
-export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [], code = () => true } = {}) {
+export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [], code = () => true, tags, startGo = () => false } = {}) {
   const out = [];
   if (!rec?.title) return out;
+  // `tags`: the repo's release tags (board-md.mjs reads them); without them, the release rule is not checked.
+  if (Array.isArray(tags)) out.push(...releaseRefusals(rec, { tags }, { stamps }));
   const openedDay = String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10);
   if (Array.isArray(ledger) && openedDay >= HOOKS_RULES_FROM && !["done", "closed"].includes(rec.status) && !hooksLive({ ...rec, opened_at: stamps?.opened_at ?? rec.opened_at }, ledger)) out.push(HOOKS_REFUSAL);
   const pieces = rec.pieces || [];
@@ -317,7 +384,19 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [],
     if (String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10) >= DONE_RULES_FROM && p.state === "done" && !p.started_at) {
       out.push(`${at} is done but never started on the board: mark it "doing" when it starts, so its minutes are measured against its price`);
     }
-    if (typeof n === "number" && p.n > n && !DATED.test(String(p.go || ""))) out.push(`${at} was added after Slices without the owner's dated go ("go": "<who> <YYYY-MM-DD>"); an added piece takes the next number (N+1), pieces 1..N keep theirs`);
+    if (typeof n === "number" && p.n > n) {
+      // Started then, or not started yet and judged now (a render's own clock); or numbered at or below a piece the
+      // board stamped as started before the cutoff, so it existed then (pieces are numbered in order: rc-security
+      // piece 8, added 2026-10-30 and never started, was relocked by the clock alone).
+      const started = Date.parse(String(stamps?.pieces?.[p.n]?.started_at ?? p.started_at ?? ""));
+      if ((Number.isFinite(started) ? started : now) < Date.parse(ADDED_GO_UNTIL) || p.n <= existedBy(stamps, ADDED_GO_UNTIL)) {
+        if (!DATED.test(String(p.go || ""))) out.push(`${at} was added after Slices without the owner's dated go ("go": "<who> <YYYY-MM-DD>"); an added piece takes the next number (N+1), pieces 1..N keep theirs`);
+      } else if (!startGo(p.n)) out.push(`${addedRefusal(p.n)}\n${startAsk(rec.id, p)}`);
+    }
+    if (String(stamps?.opened_at ?? rec.opened_at ?? "").slice(0, 10) >= CAUSE_RULES_FROM && !["todo", "dropped"].includes(p.state)
+      && (p.kind === "prod-fix" || SLOW_OR_BROKEN.test(String(p.text || ""))) && !MEASURED_CAUSE.test(String(p.cause || "").trim())) {
+      out.push(`${at} fixes something slow or broken and names no measured cause: read the client's own run first ("cause": "production: run <id>, <number>"), or say why no client run can show it ("cause": "none: <why>")`);
+    }
     // A timebox overrun informs, never blocks (jg 2026-11-16: "that rule should be informational,
     // not blocking"; customer B piece 3 was refused at 851 of 210 min mid-release). The board line
     // shows "over" / "⚠ over 2×"; replans and owner calls stay on the record as history.

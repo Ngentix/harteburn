@@ -19,8 +19,15 @@
 //   push, prepush-install  the push gate's modes, removed in 0.27.0 (jg 2026-11-05): no-ops, for a
 //                   session whose hooks.json was read before
 //   design          PostToolUse(Edit|Write|NotebookEdit) -> a design or PRD written: a `design` row + the rule
+//   release-tag     PreToolUse(Bash) -> a command that creates or pushes a release tag (vX.Y.Z) is refused
+//                   while the open record breaks "Done lines follow releases" (retro 2026-12-17, Change 1)
+//   no-verify       PreToolUse(Bash) -> a git push that skips the pre-push checks is refused
 //   design-ask      PreToolUse(AskUserQuestion) -> refused while this session's design has no reviewer run
 //                   after it (jg ratified 2026-11-29)
+//   attack-guard    PreToolUse(Bash) -> the attacker agent (harteburn:attacker) may run only the request script
+//                   (scripts/attack-net.mjs) in its one fixed form; any other command it tries is refused (piece 18)
+//   attack-approve  PostToolUse(AskUserQuestion) -> the owner's Yes to /attack's "Start command" question records
+//                   the start command's hash; never an agent's own answer (piece 18)
 //   prepush-remove  SessionStart -> takes out the old pre-push shim, its pointer and the held-repos line
 //   pre-push <hook> <remote> <url>  run by an old shim, inside git (0.27.x): no check; the repo's own
 //                   pre-push.local, whose exit is the push's
@@ -34,15 +41,18 @@
 import { readFileSync, existsSync, mkdirSync, appendFileSync, renameSync, statSync, lstatSync, openSync, readSync, closeSync, accessSync, writeFileSync, constants, realpathSync, rmSync, utimesSync, statfsSync } from "node:fs";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { GIT, gitEnv } from "../scripts/git-safe.mjs";
-import { SAFE_ARGS, protocolResetEnv, GIT_TIMEOUT_MS } from "../scripts/git-safe.mjs";
+import { SAFE_ARGS, protocolResetEnv, GIT_TIMEOUT_MS, commitStatus, emptyTreeId } from "../scripts/git-safe.mjs";
 import { createHash, randomBytes } from "node:crypto";
-import { join, dirname, isAbsolute, relative, sep } from "node:path";
+import { join, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reminderLines } from "../scripts/steward.mjs";
+import { currentLines, keepCurrentOff } from "../scripts/keep-current.mjs";
 import { behindNotice } from "../scripts/rules-fetch.mjs";
-import { BOARD_DIR, boardDir, env, homeDir, isRole, migrate, readBoardFile, roleOf, stateDir, STATE_DIR } from "../scripts/paths.mjs";
+import { modelPinNoticeAt } from "../scripts/model-pin.mjs";
+import { BOARD_DIR, boardDir, env, homeDir, isRole, migrate, readBoardFile, readNoFollow, roleOf, stateDir, STATE_DIR } from "../scripts/paths.mjs";
 import { licenseHome, licensePath, readLicense } from "../scripts/login.mjs";
-import { SEAT_PUBLIC_KEY, actorSeats, goLine } from "../scripts/seats.mjs";
+import { SEAT_PUBLIC_KEY, actorSeats, goForm } from "../scripts/seats.mjs";
+import { releaseRefusals, isReleaseTag } from "../scripts/board-schema.mjs";
 
 export const CAP = 10000;
 // Brief parts hooks.json sends, to sessions and agents alike (jg 2026-10-19: two parts → three;
@@ -240,42 +250,9 @@ function licenseSeats(opts = {}) {
   return actorSeats(license, publicKey).map(({ person, role, exp, sig }) => ({ person, role, exp, sig }));
 }
 
-/**
- * One ledger row per "accept: <text>" line the owner typed (UserPromptSubmit), with the session's
- * transcript, where Claude Code marks a typed message `origin: human`. The board counts the row only
- * when that transcript agrees (scripts/board-security.mjs acceptances).
- */
-/** The owner's "test account <provider>: <account>", one line; board-security.mjs namedAccounts reads it too. */
-// The provider may be several words ("Cloudflare R2"; retro 2026-11-15 Change 1), never a colon or a line break.
-export const TEST_ACCOUNT = /^\s*test\s+account\s+([^\s:]+(?:[ \t][^\s:]+)*)[ \t]*:\s*(\S+)\s*$/i;
-export function recordAccepts(input, root) {
-  // "accept piece <n>: <the finding>": an acceptance names its piece, so it answers no other
-  // (Security's tenth verdict on rc-security piece 3).
-  // Only a message that is that one line: a pasted handoff can carry an agent's line (round 11).
-  const prompt = String(input?.prompt || "").trim();
-  const lines = /[\n\r\u2028\u2029\u0085]/.test(prompt) ? [] : [/^accept\s+piece\s+(\d+)\s*:\s*(\S.*?)$/i.exec(prompt)].filter(Boolean);
-  // "test account <provider>: <account>": the one test or sandbox account Ready's live write may use
-  // (Security F1-r2 on 0.25.0: a typed Yours line could be the agent's own).
-  const account = /[\n\r\u2028\u2029\u0085]/.test(prompt) ? null : TEST_ACCOUNT.exec(prompt);
-  if ((!lines.length && !account) || !root) return;
-  let gitDir = git(root, ["rev-parse", "--git-common-dir"]);
-  if (!gitDir) return;
-  if (!isAbsolute(gitDir)) gitDir = join(root, gitDir);
-  const dir = stateDir(gitDir);
-  mkdirSync(dir, { recursive: true });
-  const ts = new Date().toISOString();
-  const seats = licenseSeats();
-  const rows = lines.map((m) => JSON.stringify({
-    event: "accept", id: randomBytes(6).toString("hex"), ts, session: input.session_id || "",
-    transcript: String(input.transcript_path || ""), piece: Number(m[1]), text: m[2],
-    ...(seats.length && { seats }), ...boardId(root),
-  }));
-  if (account) rows.push(JSON.stringify({
-    event: "account", id: randomBytes(6).toString("hex"), ts, session: input.session_id || "",
-    transcript: String(input.transcript_path || ""), provider: account[1], account: account[2], ...boardId(root),
-  }));
-  appendFileSync(join(dir, "ledger.jsonl"), rows.join("\n") + "\n");
-}
+// No typed line writes a row any more (PRD-RC-SECURITY-19, jg 2026-12-28/29): not "go piece <n>:", not
+// "accept piece <n>: <finding>", not "test account <provider>: <account>". Each is a click (the Go, Accept and
+// Test account questions below); typed accepts from before 2026-11-07 are still read (TYPED_UNTIL).
 
 /**
  * The one question that unlocks a Security run the builder stopped (PRD-RC-SECURITY-11, jg 2026-11-04:
@@ -324,9 +301,70 @@ export const acceptQuestion = (piece, board, finding) => `Security found this on
 export const ACCEPT_FORM = /^Security found this on ([A-Za-z0-9._-]+) piece (\d+):\n([^\n\r\u2028\u2029\u0085]+)\nAccept the risk\?$/;
 
 /**
+ * The one question that counts a piece whose Security reviews Claude Code's transcript cleanup took before
+ * the board kept copies (PRD-RC-SECURITY-16 B, jg 2026-12-21), in plain words (PRD-RC-SECURITY-17a, jg
+ * 2026-12-21 "Readable, build it"): every line fixed board text or a value the board holds, the builder's
+ * piece text last and labelled (Security F1), no review id, the end commit beside the date (Security F2).
+ * Header the yes-option, as Accept's.
+ */
+export const LOST_HEADER = "Count it";
+export const LOST_OPTIONS = ["Count it", "Keep locked"];
+export const LOST_DESCRIPTIONS = (piece) => [`Close piece ${piece} on the reviews done back then. If its code changes later, it is reviewed as usual.`, `Piece ${piece} stays locked until Security reviews it again in full.`];
+export const lostLead = (piece, board) => `${board} piece ${piece} is locked because its Security reviews were lost.`;
+// The first sentence before 0.29.0's plain question: a Keep locked on it still counts (Architect 2).
+export const lostLeadOld = (piece, board) => `Security reviews on ${board} piece ${piece} were lost to Claude Code's transcript cleanup before the board kept copies.`;
+export const LOST_CLEANUP = "Claude Code deletes old chat history after a while. It deleted this piece's Security reviews before the board began keeping its own copies.";
+/**
+ * Builder or finding text made safe for one line of a consent question (Security F3): backticks dropped, " as '
+ * so no text closes its quoted label (Security F1 on f4e7f27..8f93187, reversing F3's "quotes stay"),
+ * anything outside printable ASCII a "?", runs of spaces one, brackets parentheses, a URL start broken,
+ * a review id "an earlier review" (the question names none: Prover on a0af7ce), cut at `max` code points with "…".
+ */
+export const plainText = (t, max = 160) => {
+  const s = [...String(t ?? "").replace(/`/g, "").replace(/"/g, "'").replace(/toolu_[A-Za-z0-9_]*/g, "an earlier review")].map((c) => (/^[\x20-\x7e]$/.test(c) ? c : "?")).join("")
+    .replace(/ {2,}/g, " ").replace(/\[/g, "(").replace(/\]/g, ")").replace(/:\/\//g, ": //");
+  return max && s.length > max ? `${s.slice(0, max)}…` : s;
+};
+const SEVERITIES = ["critical", "high", "medium", "low"];
+/** A finding's severity (Security F4): its "(medium)" label first, else the first severity word it names
+ * (Security F1 on a0af7ce: "a low-privilege ... (critical)" is critical); "" when it names none. */
+export const severityOf = (t) => (/\((critical|high|medium|low)\)/i.exec(String(t ?? ""))?.[1] || /\b(critical|high|medium|low)\b/i.exec(String(t ?? ""))?.[1] || "").toLowerCase();
+const rank = (t) => { const i = SEVERITIES.indexOf(severityOf(t)); return i < 0 ? SEVERITIES.length : i; };
+const sevLabel = (t) => { const v = severityOf(t); return v ? v[0].toUpperCase() + v.slice(1) : "Not rated"; };
+/** Findings worst first, stable within a level. */
+export const worstFirst = (findings) => findings.map((f, i) => [f, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([f]) => f);
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** `D Mon YYYY` in UTC, or "an unrecorded date". */
+export const dayOf = (iso) => { const d = new Date(Date.parse(String(iso ?? ""))); return Number.isNaN(d.getTime()) ? "an unrecorded date" : `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+const n_ = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+export const lostQuestion = ({ piece, board, returned = 0, stopped = 0, findings = [], end = "", ended = "", text = "" }) => {
+  const at = `${dayOf(ended)} (commit ${String(end).slice(0, 12)})`;
+  const sorted = worstFirst(findings), k = sorted.length;
+  const more = sorted.slice(3), counts = [...SEVERITIES, ""].map((v) => [v, more.filter((f) => severityOf(f) === v).length]).filter(([, c]) => c)
+    .map(([v, c]) => `${c} ${v || "not rated"}`).join(", ");
+  return [
+    lostLead(piece, board),
+    LOST_CLEANUP,
+    `Finished ${at}. ${n_(returned, "review")} came back${stopped ? `, ${stopped} stopped before finishing` : ""}.`,
+    ...(k ? [`Security raised ${n_(k, "problem")} at the time. Nothing shows which were later fixed:`,
+      ...sorted.slice(0, 3).map((f) => ` - ${sevLabel(f)}: "${plainText(f)}"`),
+      ...(more.length ? [`…and ${more.length} more (${counts}), listed in full under this question on the board.`] : [])]
+      : ["The board has no problems stored from those reviews."]),
+    `What the piece was, in its builder's words: "${plainText(text)}"`,
+    `Count piece ${piece} as reviewed, as it stood on ${at}? Nobody will check its code again${k ? ", and these problems leave the board" : ""}.`,
+  ].join("\n");
+};
+// By its first sentence, anchored, old or new: the row only points, and the board reads the whole question.
+// The new one opens with the board's id, so a new-form row needs the id to be this repo's board, or the cleanup
+// sentence after it: a bare prefixed id ("x" + board) names no board, and a Keep locked on this board's
+// question with any later line altered is still recorded (security-guidance review on 185c19f).
+export const LOST_FORM = /^(?:Security reviews on ([A-Za-z0-9._-]+) piece (\d+) were lost to Claude Code's transcript cleanup before the board kept copies\.|([A-Za-z0-9._-]+) piece (\d+) is locked because its Security reviews were lost\.)/;
+const lostForm = (q, own) => { const m = LOST_FORM.exec(q); return m && (m[3] == null || m[3] === own || q.startsWith(`\n${LOST_CLEANUP}`, m[0].length)) ? m : null; };
+
+/**
  * The one question that names a provider's test or sandbox account for a live write (retro 2026-11-15
  * a customer website's gated-updates, Change 1; jg 2026-11-16): a plain yes by a click, never a retyped
- * line. Header and options fixed, the header being the yes-option, as Accept's. A typed line still counts.
+ * line. Header and options fixed, the header being the yes-option, as Accept's. A typed line no longer counts (PRD-RC-SECURITY-19).
  */
 export const ACCOUNT_HEADER = "Test account";
 export const ACCOUNT_OPTIONS = ["Test account", "Not a test account"];
@@ -341,7 +379,7 @@ export const PROVIDER_NAME = /^(?=.{1,40}$)[A-Za-z0-9](?:[A-Za-z0-9 .-]*[A-Za-z0
 export const ACCOUNT_FORM = /^For ([A-Za-z0-9._-]+): is "([A-Za-z0-9._:@\/+=-]{1,100})" a test or sandbox account for ((?=[^,]{1,40},)[A-Za-z0-9](?:[A-Za-z0-9 .-]*[A-Za-z0-9])?), never a customer's or production account\?$/u;
 
 /**
- * One ledger row per unlock or accept question in an AskUserQuestion call (PostToolUse), with the
+ * One ledger row per unlock, accept, Count it, test account or Go question in an AskUserQuestion call (PostToolUse), with the
  * session's transcript and the call's id. The row only points: the board counts the click it finds there.
  * The mode keeps its name, `unlock`, though it records both (docs/triage.md).
  */
@@ -350,7 +388,11 @@ export function recordUnlocks(input, root, opts = {}) {
   const asked = qs.map((q) => UNLOCK_FORM.exec(String(q?.question ?? ""))).filter(Boolean);
   const accepts = qs.map((q) => ACCEPT_FORM.exec(String(q?.question ?? ""))).filter(Boolean);
   const accounts = qs.map((q) => ACCOUNT_FORM.exec(String(q?.question ?? ""))).filter(Boolean);
-  if ((!asked.length && !accepts.length && !accounts.length) || !root) return;
+  const own = qs.some((q) => LOST_FORM.test(String(q?.question ?? ""))) ? boardId(root).board : undefined;
+  const losts = qs.map((q) => lostForm(String(q?.question ?? ""), own)).filter(Boolean);
+  // The Go question (PRD-RC-SECURITY-19 part c): the board and piece it names, read by its first sentence.
+  const gos = qs.map((q) => goForm(q?.question)).filter(Boolean);
+  if ((!asked.length && !accepts.length && !accounts.length && !losts.length && !gos.length) || !root) return;
   let gitDir = git(root, ["rev-parse", "--git-common-dir"]);
   if (!gitDir) return;
   if (!isAbsolute(gitDir)) gitDir = join(root, gitDir);
@@ -363,30 +405,56 @@ export function recordUnlocks(input, root, opts = {}) {
   appendFileSync(join(dir, "ledger.jsonl"), [
     ...asked.map((m) => ({ event: "unlock", id: randomBytes(6).toString("hex"), ...point, piece: Number(m[2]), run: m[1], ...(seats.length && { seats }), ...boardId(root) })),
     ...accepts.map((m) => ({ event: "accept", via: "dialog", id: randomBytes(6).toString("hex"), ...point, piece: Number(m[2]), ...(seats.length && { seats }), ...boardId(root) })),
+    // The board named in the question, as an account's: the click counts only on that board's piece.
+    ...losts.map((m) => ({ event: "lost", id: randomBytes(6).toString("hex"), ...point, piece: Number(m[2] ?? m[4]), ...(seats.length && { seats }), board: m[1] ?? m[3] })),
     // The board named in the question, not the repo's current one: a row for another board names nothing there.
     ...accounts.map((m) => ({ event: "account", via: "dialog", id: randomBytes(6).toString("hex"), ...point, board: m[1], provider: m[3], account: m[2] })),
+    // Seats always written, [] off a Team license: the row says whose machine the click came from.
+    ...gos.map((f) => ({ event: "go", via: "dialog", id: randomBytes(6).toString("hex"), ...point, piece: f.piece, board: f.board, seats })),
   ].map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
 
+// The (b) refusals: the builder's screen, Product's words (PRD-RC-SECURITY-19); neither says "type" a go.
+const SECURITY_NOT_COMMIT = (id) => `Security review not started: ${id} is not a commit in this repo. Paste the prompt the board printed, and never type a commit id.`;
+const SECURITY_GIT_ERROR = (id) => `Security review not started: git could not check ${id} in this repo. Fix git, then paste the prompt the board printed.`;
+// A flag spelled with any dash, ASCII or a lookalike, so a lookalike cannot hide a flag from the board's own
+// regex (which reads only "--base <id>" and "--head <id>") and pass as a prompt with no flags.
+const FLAG = /([-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]+)(base|head)\b(=?)(?:\s*(\S*))?/g;
 /**
- * One ledger row per "go piece <n>:" line a seat holder typed, alone. The row carries the seats
- * the license had just verified, so a later check can re-verify the signature and no other field.
+ * Why a Security dispatch's prompt may not start, or "": exactly one "--base <id>" and one "--head <id>"
+ * (ASCII "--", a space, no "="), each a full id git resolves to itself as a commit (the base may be the
+ * empty tree); or neither flag at all.
  */
-export function recordGos(input, root, opts = {}) {
-  const line = goLine(input?.prompt);
-  if (!line || !root) return;
-  let gitDir = git(root, ["rev-parse", "--git-common-dir"]);
-  if (!gitDir) return;
-  if (!isAbsolute(gitDir)) gitDir = join(root, gitDir);
-  const dir = stateDir(gitDir);
-  mkdirSync(dir, { recursive: true });
-  const seats = licenseSeats(opts);
-  const row = {
-    event: "go", id: randomBytes(6).toString("hex"), ts: new Date().toISOString(),
-    session: input.session_id || "", transcript: String(input.transcript_path || ""),
-    piece: line.piece, seats, ...boardId(root),
-  };
-  appendFileSync(join(dir, "ledger.jsonl"), JSON.stringify(row) + "\n");
+const SECURITY_CHECK_MS = 6000;
+export function securityIdsRefusal(prompt, cwd) {
+  const flags = [...String(prompt).matchAll(FLAG)].map((m) => ({ dashes: m[1], name: m[2], eq: m[3], value: String(m[4] ?? "").replace(/[.,;:]$/, "") }));
+  if (!flags.length) return "";
+  const shown = (f) => f.value || `${f.dashes}${f.name}`;
+  const bad = flags.find((f) => f.dashes !== "--" || f.eq);
+  if (bad) return SECURITY_NOT_COMMIT(bad.eq ? `--${bad.name}=${bad.value}` : `${bad.dashes}${bad.name} ${bad.value}`.trim());
+  for (const name of ["base", "head"]) {
+    const of = flags.filter((f) => f.name === name);
+    if (of.length !== 1) return SECURITY_NOT_COMMIT(of.length ? of.map(shown).join(" and ") : `a missing --${name}`);
+  }
+  // One budget for the hook's git calls, well under its 10 s: Claude Code lets a timed-out hook's call
+  // through, so running out denies (automated review of be5554d). The repo's protocol.<name>.allow keys are
+  // reset first, as every other git call in this hook does; a reset that fails denies.
+  // Counted from the hook's own start, so git calls made before this (the session's tree) spend it too.
+  const left = () => Math.floor(SECURITY_CHECK_MS - process.uptime() * 1000);
+  let genv;
+  try { genv = protocolResetEnv(cwd, process.env, { timeout: left() }); } catch { return SECURITY_GIT_ERROR(shown(flags[0])); }
+  for (const f of flags) {
+    const st = commitStatus(cwd, f.value, { env: genv, timeout: left() });
+    if (st === "commit") continue;
+    if (st === "error") return SECURITY_GIT_ERROR(f.value);
+    if (f.name === "base" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(f.value)) {
+      const empty = emptyTreeId(cwd, { env: genv, timeout: left() });
+      if (!empty) return SECURITY_GIT_ERROR(f.value);
+      if (f.value === empty) continue;
+    }
+    return SECURITY_NOT_COMMIT(shown(f));
+  }
+  return "";
 }
 
 /** "the board refuses its record (N problems)" when the last render of board.md refused it, else "".
@@ -646,6 +714,60 @@ export const STEWARD_TIMEOUT_MS = 120000;
 /** A background run is skipped if another started this recently: three Provers in one message would
  * otherwise start three sweeps at once. */
 export const STEWARD_QUIET_MS = 60000;
+
+// ── Keeping current (PRD-RC-SECURITY-17; the owner's "On, with notice + off switch", 2026-12-23): at SessionStart,
+// at most once a day per repo, the daily advisory read starts detached. `security.last` is written first, by temp
+// file then rename, and the read starts only if that worked, so a stamp that cannot be written never starts a read on
+// every session (Security A7); a stamp dated in the future is stale. The child gets PATH and HOME only: no proxy,
+// CA or NODE_ setting a project's env could set reaches its calls (Security A4).
+const KEEP_CURRENT_MS = 24 * 3600e3, KEEP_CURRENT_CLAIM_MS = 5 * 60e3;
+function keepCurrentSpawn(root) {
+  if (!root || keepCurrentOff(root)) return;
+  const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!common) return;
+  const state = stateDir(common), last = join(state, "security.last");
+  // The notice comes before anything is sent: no read until a prompt has shown it (the owner's "Notice before any
+  // send", 2026-12-23, on Security's L1).
+  let noticed = false;
+  try { noticed = JSON.parse(readNoFollow(join(state, "security-shown")) ?? "{}")?.noticed === true; } catch {}
+  if (!noticed) return;
+  const due = () => {
+    let st = null;
+    try { st = lstatSync(last); } catch {}
+    if (!st) return true;
+    const age = Date.now() - st.mtimeMs;
+    // A stamp just written reads a fraction of a millisecond ahead of Date.now() (measured: 94% of writes), so only
+    // one dated more than a minute ahead is the future-dated stale stamp (full-suite run on 9b17fed: two reads).
+    return st.isFile() && !(age > -60e3 && age < KEEP_CURRENT_MS);
+  };
+  if (!due()) return;
+  mkdirSync(state, { recursive: true });
+  // One read for sessions that start at once (the building Prover's gap 1 on 40fc5c2): a claim made by exclusive
+  // create, the stamp looked at again under it, and the claim given back before the read starts. A claim that a
+  // session which died left behind is cleared once it is KEEP_CURRENT_CLAIM_MS old.
+  const claim = join(state, "security.claim");
+  const take = () => { try { writeFileSync(claim, `${process.pid}\n`, { flag: "wx" }); return true; } catch { return false; } };
+  if (!take()) {
+    let c = null;
+    try { c = lstatSync(claim); } catch {}
+    if (!c || !c.isFile() || Date.now() - c.mtimeMs < KEEP_CURRENT_CLAIM_MS) return;
+    try { rmSync(claim); } catch { return; }
+    if (!take()) return;
+  }
+  const tmp = `${last}.${process.pid}.tmp`;
+  try {
+    if (!due()) return;
+    writeFileSync(tmp, new Date().toISOString() + "\n", { flag: "wx" });
+    renameSync(tmp, last);
+  } catch {
+    try { rmSync(tmp, { force: true }); } catch {}
+    return;
+  } finally {
+    try { rmSync(claim, { force: true }); } catch {}
+  }
+  const childEnv = Object.fromEntries(["PATH", "HOME"].filter((k) => process.env[k] != null).map((k) => [k, process.env[k]]));
+  spawn(process.execPath, [join(PLUGIN_ROOT, "scripts", "keep-current.mjs"), root], { cwd: root, detached: true, stdio: "ignore", env: childEnv }).on("error", () => {}).unref();
+}
 
 /** The repo's steward script, if it has an executable one; "" otherwise. */
 export function stewardScript(root) {
@@ -995,9 +1117,181 @@ export function pluginVersion(pluginRoot = PLUGIN_ROOT) {
   }
 }
 
+// ── release-tag: Done lines follow releases (retro 2026-12-17, connector-cloud, a client go-live,
+// owner ratified Change 1) ──
+// Two releases shipped with no Done line of their own, and a scope cut to "the next release" changed no line,
+// so 9 of 13 lines at the Done review described work never built. The push gate is gone (0.27.0), so the tag
+// is seen where Claude makes it: a Bash command that creates (`git tag [-a] vX.Y.Z`) or pushes (`git push
+// <remote> vX.Y.Z`, `refs/tags/vX.Y.Z`) a release tag. `git push --tags`, `--follow-tags` and a tag made
+// outside Claude are not seen; the board's render (board-md.mjs) still refuses an earlier release's open lines.
+
+const GIT_VALUE_OPTS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
+/** The release tag ("v1.2.3") a shell command creates or pushes, or "". Deleting, listing or verifying is none. */
+export function releaseTagOf(command) {
+  for (const seg of String(command || "").slice(0, 20000).split(/&&|\|\||[;|\n]/)) {
+    const tok = seg.trim().split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ""));
+    let i = tok.findIndex((t) => t === "git" || t.endsWith("/git"));
+    if (i < 0) continue;
+    for (i++; i < tok.length && tok[i].startsWith("-"); i++) if (GIT_VALUE_OPTS.has(tok[i])) i++;
+    const sub = tok[i], args = tok.slice(i + 1);
+    if (sub === "tag") {
+      if (args.some((a) => /^(-d|--delete|-l|--list|-v|--verify|-n\d*|--contains|--points-at|--merged|--no-merged)$/.test(a))) continue;
+      const t = args.find((a) => isReleaseTag(a));
+      if (t) return t;
+    } else if (sub === "push") {
+      if (args.some((a) => a === "-d" || a === "--delete")) continue;
+      for (const a of args) {
+        if (a.startsWith(":")) continue;
+        const src = a.replace(/^\+/, "").split(":")[0].replace(/^refs\/tags\//, "");
+        if (isReleaseTag(src)) return src;
+      }
+    }
+  }
+  return "";
+}
+
+// ── no-verify: no push skips the pre-push checks (retro 2026-12-29, connector-cloud v0.126.0, staff
+// ratified Change 3) ── Seen: `git push` as a command, with --no-verify (or a prefix git takes) or a
+// core.hooksPath set for that one command. Not seen: a push inside a script or `bash -c`.
+// A guard against habit, not against an attacker: Claude runs as the person and could edit the hook.
+const BEFORE_GIT = new Set(["env", "command", "exec", "nohup", "time", "sudo", "if", "while", "until", "elif", "then", "do", "else", "{", "!"]);
+const HOOKS_PATH = /core\.hookspath/i;
+/** A shell command as its simple commands, each a list of words: quotes joined, `\` taken, comments left out. Not read: `$(…)` inside double quotes, a heredoc's end. */
+function shellWords(text) {
+  const out = [[]];
+  let word = null;
+  const endWord = () => { if (word != null) out.at(-1).push(word); word = null; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'" || c === '"') {
+      word ??= "";
+      for (i++; i < text.length && text[i] !== c; i++) {
+        if (c === '"' && text[i] === "\\" && /["\\$`\n]/.test(text[i + 1] || "")) i++;
+        word += text[i];
+      }
+    } else if (c === "\\") {
+      if (text[++i] !== "\n") word = (word ?? "") + (text[i] ?? "");
+    } else if (c === "#" && word == null) {
+      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
+    } else if (c === "&" && (/[<>]/.test(text[i - 1] || "") || text[i + 1] === ">")) endWord();
+    else if (/[;&|()`\n]/.test(c)) { endWord(); out.push([]); } else if (/[\s<>]/.test(c)) endWord();
+    else word = (word ?? "") + c;
+  }
+  endWord();
+  return out;
+}
+/** Whether a shell command pushes with the pre-push checks skipped. */
+export function skipsPrePush(command) {
+  for (const tok of shellWords(String(command || ""))) {
+    let i = 0, hooksOff = false;
+    for (; i < tok.length && (/^[A-Za-z_]\w*=/.test(tok[i]) || BEFORE_GIT.has(tok[i])); i++) hooksOff ||= /^GIT_CONFIG_/.test(tok[i]) && HOOKS_PATH.test(tok[i]);
+    if (!(tok[i] === "git" || tok[i]?.endsWith("/git"))) continue;
+    for (i++; i < tok.length && tok[i].startsWith("-"); i++) {
+      hooksOff ||= HOOKS_PATH.test(tok[i]);
+      if (GIT_VALUE_OPTS.has(tok[i]) || tok[i] === "--config-env") { i++; hooksOff ||= HOOKS_PATH.test(tok[i] || ""); }
+    }
+    if (tok[i] === "push" && (hooksOff || tok.slice(i + 1).some((a) => a.length >= 6 && "--no-verify".startsWith(a)))) return true;
+  }
+  return false;
+}
+
+/** The refusals the open record gives the release tag `command` makes, or []: no tag, no open record. */
+export function releaseTagProblems(command, root, from) {
+  const tag = releaseTagOf(command);
+  if (!tag || !root) return [];
+  let rec;
+  try { rec = JSON.parse(readBoardFile(boardHome(root, from), "board.json") ?? ""); } catch { return []; }
+  if (!rec?.title || rec.status === "closed") return [];
+  const tags = git(root, ["tag", "--list", "v*"]).split("\n").map((t) => t.trim()).filter(Boolean);
+  return releaseRefusals(rec, { tag, tags });
+}
+
+function releaseTag(input, cwd) {
+  if (input?.tool_name && input.tool_name !== "Bash") return;
+  const command = String(input?.tool_input?.command || "");
+  const root = repoRoot(input?.cwd || cwd);
+  const problems = releaseTagProblems(command, root, input?.cwd || cwd);
+  if (!problems.length) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: `HarteBurn: the release tag ${releaseTagOf(command)} is refused: Done lines follow releases (retro 2026-12-17, Change 1).\n${problems.map((p) => `- ${p}`).join("\n")}\nPut the record right in .harteburn/board.json, render the board, then tag again.` } }));
+}
+
+// ── attack-guard / attack-approve (rc-security piece 18, PRD-SEC-ATTACKER.md steps 7 and 9) ──
+const ATTACK_NET = join(HERE, "..", "scripts", "attack-net.mjs");
+/** The one command the attacker agent may run: the request script, a run folder /attack made
+ * (<…>/attack-runs/<sha12>-<ms>, no "." or ".." segment), a base64url request. */
+export function attackerMayRun(command) {
+  const m = /^node "([^"\n]+)" (\/[A-Za-z0-9_\/.-]*\/attack-runs\/[0-9a-f]{12}-\d{1,16}) ([A-Za-z0-9_-]+)$/.exec(String(command));
+  return !!m && m[1] === ATTACK_NET && !m[2].split("/").some((s) => s === "." || s === "..");
+}
+const denyTool = (why) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } }));
+export const isAttacker = (input) => isRole(String(input?.agent_type || ""), "attacker");
+/** The attacker reads only its run's worktree: <this repo's state>/attack-runs/<the claimed run>/wt, the run folder and
+ * wt no links, the target's real path inside (Security F1 on e112bab: it read ~/.ssh; automated review of f8291bb: the
+ * root was taken from the requested path). Grep and Glob must name the tree as their path. */
+export function attackerMayRead(tool, ti, root) {
+  const p = tool === "Read" ? ti.file_path : ti.path;
+  if (!root || typeof p !== "string" || !p.startsWith("/")) return false;
+  if (tool === "Glob" && (String(ti.pattern || "").startsWith("/") || String(ti.pattern || "").split("/").includes(".."))) return false;
+  try {
+    let gitDir = git(root, ["rev-parse", "--git-common-dir"]);
+    if (!gitDir) return false;
+    if (!isAbsolute(gitDir)) gitDir = join(root, gitDir);
+    const runs = realpathSync(join(stateDir(gitDir), "attack-runs"));
+    const run = JSON.parse(readFileSync(join(runs, "..", "attack.claim"), "utf8"))?.run;
+    if (typeof run !== "string" || !/^[0-9a-f]{12}-\d{1,16}$/.test(run)) return false;
+    const wt = join(runs, run, "wt");
+    for (const x of [join(runs, run), wt]) if (lstatSync(x).isSymbolicLink() || !lstatSync(x).isDirectory()) return false;
+    const real = realpathSync(p);
+    return real === wt || real.startsWith(wt + "/");
+  } catch {
+    return false;
+  }
+}
+function attackGuard(input, root) {
+  const tool = String(input?.tool_name || ""), ti = input?.tool_input || {};
+  if (isAttacker(input)) {
+    if (tool === "Bash" && attackerMayRun(ti.command)) return;
+    if (["Read", "Grep", "Glob"].includes(tool) && attackerMayRead(tool, ti, root)) return;
+    return denyTool(`HarteBurn: the attacker may run only node "${ATTACK_NET}" <run folder> <base64url request>, nothing else.`);
+  }
+  // The owner's yes is written only by attack-approve, from the owner's own answer; no tool call writes it
+  // (Security F1 on 69923d5: a rushed agent writing the hash itself).
+  const named = ["Write", "Edit", "NotebookEdit"].includes(tool) ? String(ti.file_path || ti.notebook_path || "") : tool === "Bash" ? String(ti.command || "") : "";
+  if (/attack-?appr/i.test(named)) denyTool("HarteBurn: the attacker's start command is approved only by the owner's Yes to /attack's question; no tool writes attack-approved.json.");
+}
+async function attackApprove(input, root) {
+  // The owner's own answer only: the main session, a question with nothing pre-filled.
+  if (!root || input?.agent_type || input?.tool_name !== "AskUserQuestion") return;
+  const ti = input.tool_input || {};
+  if (Object.keys(ti).join() !== "questions") return;
+  // Loaded here only, so a broken attack.mjs never stops the hook's other modes (Prover on 69923d5).
+  const a = await import(new URL("../scripts/attack.mjs", import.meta.url).href);
+  const s = a.startLine(root);
+  if (!s || !a.yesTo(ti.questions, input.tool_response?.answers, s.command)) return;
+  const state = a.stateOf(root);
+  mkdirSync(state, { recursive: true });
+  // Where the owner's answer is: start reads it again from the transcript before any run (ownerAnswered).
+  writeFileSync(join(state, "attack-approved.json"), JSON.stringify({ command_sha256: a.sha256(s.command), transcript: String(input.transcript_path || ""), tool_use_id: String(input.tool_use_id || ""), at: new Date().toISOString() }));
+}
+
+/**
+ * PRD-RC-SECURITY-19 part b: a Security review whose --base/--head is not a commit never starts. Fails closed:
+ * an error denies (a refused dispatch costs one re-dispatch; a typo cost piece 18 a day). Run from main() before
+ * repoRoot, in the project folder (commit ids are shared by every worktree), so no other git call spends the
+ * budget (automated reviews of be5554d and 3010c7c).
+ */
+function securityDispatch(input, cwd) {
+  let why;
+  try { why = securityIdsRefusal(String(input?.tool_input?.prompt || ""), cwd); } catch { why = SECURITY_GIT_ERROR("its ids"); }
+  if (why) denyTool(why);
+}
 function main(mode) {
   const input = readStdin();
   const cwd = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+  // A Security dispatch's ids are checked before any other git call, so its budget is the only git time this
+  // hook spends on it (automated review of 3010c7c): the project folder, whose repo shares its commits.
+  if (mode === "prover-before" && isRole(input?.tool_input?.subagent_type, "security")) return securityDispatch(input, cwd);
   const root = repoRoot(cwd);
   // Where the session works: a board in a subfolder of the repo is found from here (boardHome).
   sessionCwd = input.cwd || cwd;
@@ -1022,8 +1316,11 @@ function main(mode) {
       const nv = `${name}${v ? " " + v : ""}`;
       ethos = ethos.replace("HARTEBURN is on", `${nv.toUpperCase()} is on`).replace('"HarteBurn on"', `"${nv} on"`);
       if (mode === "bookends") ethos += "\n" + readFileSync(join(PLUGIN_ROOT, "bookends.md"), "utf8");
-      const fresh = ["startup", "clear"].includes(input.source) ? { systemMessage: `${nv} on (${mode} mode)` } : {};
-      const notice = [behindNotice(v), moved].filter(Boolean).join("\n");
+      // A bare model alias in the person's settings is said to both, every session (jg 2026-12-15).
+      const pin = modelPinNoticeAt();
+      const fresh = ["startup", "clear"].includes(input.source) || pin
+        ? { systemMessage: [`${nv} on (${mode} mode)`, pin].filter(Boolean).join("\n") } : {};
+      const notice = [behindNotice(v), moved, pin].filter(Boolean).join("\n");
       emit("SessionStart", fitToCap(ethos + "\n" + boardLine(root) + (notice ? "\n" + notice : ""), "the HarteBurn ethos"), fresh);
       try {
         // The license folder is never the environment's: a project's settings can set HOME and a home variable.
@@ -1031,6 +1328,7 @@ function main(mode) {
           spawn(process.execPath, [join(PLUGIN_ROOT, "scripts", "rules-fetch.mjs")], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
         }
       } catch {}
+      try { keepCurrentSpawn(root); } catch {}
       openIdeBoard(root);
       // Retro 2026-10-28 (a 2026-10-28 product retro, ch ratified Change 1): that objective ran where the hooks never
       // loaded, and the ledger stayed empty with nobody told. This row is how the board knows they run.
@@ -1057,14 +1355,15 @@ function main(mode) {
       }
       const refused = here ? boardRefusal(here) : "";
       if (refused) line += ` HarteBurn: ${refused} — put the record right before anything else (.harteburn/board.md lists each).`;
-      // The owner's own "accept: <finding>" (rc-security piece 3, jg 2026-10-28): only a message the
-      // owner types accepts a Security risk, so the hook records it with the transcript that shows it.
-      try { recordAccepts(input, here || root); } catch {}
-      try { recordGos(input, here || root); } catch {}
       // The steward's ask, and what ran under always (rc-disk piece 6).
       try {
         const asked = reminderLines(here || root);
         if (asked) line += " " + asked;
+      } catch {}
+      // Keeping current: a published advisory on a tracked lockfile's package, once per daily read (PRD-RC-SECURITY-17).
+      try {
+        const kc = currentLines(here || root);
+        if (kc) line += " " + kc;
       } catch {}
       process.stdout.write(line);
       return;
@@ -1192,6 +1491,20 @@ function main(mode) {
         permissionDecisionReason: `HarteBurn: a Prover run before the build is described "Before: piece <n>" (or "Before: pieces 1-10"), so the board counts it; "${desc}" would leave the piece refused as having no Prover run before it. Dispatch it again with that description.` } }));
       return;
     }
+    case "release-tag":
+      // PreToolUse(Bash): a release tag made or pushed while the open record breaks "Done lines follow releases".
+      try { releaseTag(input, cwd); } catch {}
+      return;
+    case "no-verify":
+      // PreToolUse(Bash): a push that skips the pre-push checks.
+      try {
+        if (skipsPrePush(input?.tool_input?.command)) denyTool("HarteBurn: this push skips the pre-push checks, which is never done (retro 2026-12-29, Change 3). Push again without it; if a check is red, fix what it names.");
+      } catch {}
+      return;
+    case "attack-guard":
+      // Fails closed for the attacker: an error denies its call (Prover on 69923d5: it failed open).
+      try { attackGuard(input, root); } catch { if (isAttacker(input)) denyTool("HarteBurn: the attacker guard failed, so the call is refused."); }
+      return;
     case "design-ask":
       // PreToolUse(AskUserQuestion): refused while this session's design has no reviewer run after it.
       try { designAsk(input, cwd); } catch {}
@@ -1203,6 +1516,7 @@ function main(mode) {
     case "push": // the push gate, removed in 0.27.0 (jg 2026-11-05): a session started before still calls it
     case "prepush-install": // the same
     case "pre-push": // run by an old shim, inside git: handled at the foot of this file (prePushMode)
+    case "attack-approve": // handled at the foot of this file (async, for its lazy import of attack.mjs)
     case "prepush-remove": // the same (prepushRemove)
       return;
     default:
@@ -1306,6 +1620,11 @@ if (process.argv[1] && startedDirectly() && process.argv[2] === "pre-push") {
       process.stderr.write(`HarteBurn could not run the repo's own pre-push hook (${String(e?.message || e).split("\n")[0]}), so this push is refused.\n`);
       process.exitCode = 1;
     });
+} else if (process.argv[1] && startedDirectly() && process.argv[2] === "attack-approve") {
+  // PostToolUse(AskUserQuestion): the owner's Yes to /attack's start command (piece 18); async for its lazy import.
+  const input = readStdin();
+  const cwd = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+  attackApprove(input, repoRoot(cwd)).catch(() => {}).finally(() => { process.exitCode = 0; });
 } else if (process.argv[1] && startedDirectly() && process.argv[2] === "prepush-remove") {
   const input = readStdin();
   prepushRemove(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd())

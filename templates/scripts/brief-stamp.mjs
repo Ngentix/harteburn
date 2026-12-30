@@ -148,6 +148,16 @@ export function readCoverage(r) {
   return cov;
 }
 
+// A rule line written as shorthand: under 12% spaces (plain English runs 14-20%) or over 2% symbols.
+// Staff 2026-12-27: held at its size limit, the brief had been squeezed into a made-up code by 12-16.
+export function notPlain(line) {
+  if (!/^\[B\d+\]/.test(line)) return false;
+  const words = line.replace(/`[^`]*`/g, "x"); // a path or code name in backticks has no spaces to drop
+  if (words.length < 80) return false;
+  const share = (re) => (words.match(re) || []).length / words.length;
+  return share(/ /g) < 0.12 || share(/[^\x00-\x7f]/g) > 0.02;
+}
+
 export function anchors(briefText) {
   return new Set([...briefText.matchAll(/\[(B\d+)\]/g)].map((m) => m[1]));
 }
@@ -160,6 +170,13 @@ export function check(r) {
   const brief = readFileSync(briefPath, "utf8");
   if (brief.length > MAX_BRIEF_CHARS)
     problems.push(`brief: too long — ${brief.length} characters, limit ${MAX_BRIEF_CHARS.toLocaleString("en-US")}`);
+  const coded = brief.split("\n").filter(notPlain).map((l) => l.match(/^\[(B\d+)\]/)[0]);
+  if (coded.length)
+    problems.push(
+      `brief: not plain English — ${coded.slice(0, 8).join(" ")}${coded.length > 8 ? ` (+${coded.length - 8} more)` : ""}: ` +
+        "write whole words with spaces between them. No room? State the rule that matters most, leave the detail to the page, " +
+        "and map the rest as \"folded: B7 detail on page\"",
+    );
   // Within the limit a brief always fits MAX_PARTS parts: briefParts uses the fewest any split could,
   // and the limit is pinned to MAX_PARTS parts' room by test. So the length is the one check.
 
@@ -303,7 +320,7 @@ export function pagesCheck(r, { changed, checked = changed }, view = treeView(r)
   return problems;
 }
 
-const git = (r, args) => execFileSync("git", args, { cwd: r, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const git = (r, args) => execFileSync("git", args, { cwd: r, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
 const lines = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 const commitsIn = (r, range) =>
   git(r, ["log", "--format=%x1e%B%x1f", "--name-only", range])

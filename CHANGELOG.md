@@ -1,17 +1,71 @@
 # Changelog
 
-## 0.28.21 — 2026-12-23 (hotfix on 0.28.19)
+## 0.29.1 — 2026-12-29 (rc-security piece 20)
 
-**Security reviews count again under Claude Code 2.1.353 and later, which copies the coordinator's recent messages ahead of each subagent's prompt.**
+**A Security review the builder stopped no longer asks the owner anything (jg 2026-12-29: "asking me is pointless").**
+1. Once a later full review and a record review (a Security run that reads everything the stopped review wrote and checks the code) both hold, the piece clears by itself. The Unlock question is gone; the piece's line reads `record review <id> holds; cleared <time>`.
+2. Everything else about the lock stands: one stopped review per piece, and a record that cannot be read whole, or a record review that does not hold or was stopped, keeps the piece locked. A Keep locked the owner clicked still locks it, whatever review comes after.
+
+**Exported Prover dispatch.** The Cursor, Copilot, Codex, Gemini and tools exports now distinguish before-build and after-build verification. Before a build, the Prover receives the short reading instruction. After a build, the exported instructions require the full generated `<brief>.prompt` text verbatim, without a coordinator summary. Re-export existing projects to pick up the corrected instructions.
+
+## 0.29.0 — 2026-12-29 (rc-security pieces 16-19)
+
+**A fix starts from the client's own numbers, and no push skips its checks (retro 2026-12-29, staff ratified).**
+1. A piece that fixes something slow or broken starts only with `cause`: `production: run <id>, <number>`, or `none: <why>`. Records opened from 2026-12-29.
+2. `git push --no-verify` is refused.
+
+**No owner sign-off is a typed line any more (piece 19, jg 2026-12-28: "I absolutely do not want the 'type it' concept").**
+1. Every sign-off is the Go question: header Go, answers Go and Not yet, ending `Ref <12 hex>`, a hash of what it showed. A Go counts only while the board shows the same question, so an edit after it asks again. Under each question the board prints everything the Go agrees to, whole.
+2. On a Team license the product owner's Go clears a Done-line or scope change, the architecture owner's an architecture change; a builder's is shown, any other seat's is refused aloud.
+3. `go piece n:`, `accept piece n: …` and `test account <provider>: <account>` typed in a message write nothing and clear nothing. Accepts typed before 2026-11-07 still count.
+4. A piece added after Slices needs the owner's Go on the Start question (`board-security.mjs --start-question <n>`); pieces started before 2026-12-29 12:00 UTC keep their hand-written go. /frame ends with the Start question, and the charter's approval line is written by Claude after the owner's Go.
+5. A Security run started with a bad `--base`/`--head` (not a full commit id) is refused before it starts; a stopped review whose head was mistyped before 2026-12-29 can be cleared by a record review and the owner's Unlock.
+
+
+**Claude Code's cleanup of old transcripts no longer relocks a finished piece, and Security reviews count again under Claude Code's forwarded context.**
+
+**What changed (piece 16).**
+1. The board keeps its own copy of each Security verdict and each owner click (Accept, Unlock, Count it, Keep locked) the first time it reads one. A copy stands in only once Claude Code has deleted that transcript, and only while the ledger still names the same file. A transcript that is still there is always read fresh. One that was changed voids its copy for good.
+2. A piece whose Security reviews were lost to cleanup before 0.29.0 asks the security owner one fixed question, **Count it**, in plain words: why the piece is locked, the date it finished and its end commit, how many reviews came back, up to three stored problems (worst first, the rest counted and listed in full on the board), and last, labelled as the builder's words, what the piece was. It names no review id. Count it is offered only for runs whose files are really gone, never on the tip piece, and never once a later review exists.
+3. A stopped review's Unlock now survives cleanup of the session its notice was in, while the objective is still open.
+4. Since about 2026-12-16, Claude Code copies the coordinator's recent messages ahead of each subagent's prompt. The board now counts a Security run that received them, but only when they come before the prompt and have exactly Claude Code's shape. A copied line after the prompt still voids the run. The Security charter says that this context never sets its range or scope (owner 2026-12-21; budget 623 → 645 words).
+5. A board render with many reviews no longer runs git once per review: 200 reviews took 18.9 s, now under 1 s more than one.
+
+**Security lows on piece 16, fixed in 0.29.0.**
+1. Forwarded lines whose author Claude Code does not know count only when they are the owner's answer to a question ("Claude asked: … The answer: …"). Claude Code's own text forwarded that way (browser instructions, "Tool loaded."), or added after an answer, now voids the run. Two of Claude Code's own notices still count when forwarded alone before the prompt, word for word: "At this point Claude was answered or interrupted…" and "Earlier messages of this conversation are not shown here…".
+2. The Count it question says in plain words what the click gives up: nobody will check the piece's code again, and nothing shows which of its problems were later fixed. A Keep locked on the earlier wording still counts; a Count it on it no longer does. Quotation marks inside the builder's or a finding's text print as ', so no text can close its quoted label.
+3. The Security charter line on forwarded context ships in this release; install 0.29.0 before relying on runs that had forwarded context.
+
+**Why.** Reopening rc-security on 2026-12-21 relocked pieces 4 and 9-15, because the transcripts behind their reviews had been cleaned up. Separately, no Security verdict dispatched since about 2026-12-16 had counted.
+
+**Our own attacker agent, on your ask only (piece 18).**
+1. `/attack` runs HarteBurn's attacker playbook (no login, another customer, low privilege, guessable ids, injection, rate limits) against your project running on your own machine. It needs one line in `docs/_house-rules.md`: ``Run locally: `npm start` on port 3000``.
+2. It never starts on its own. You start it with `/attack`, or by saying yes when Security offers it at Done on a piece that changed a login, a route or a permission. The first run in a repo shows its exact start command and waits for your Yes; a changed command asks again. `"attack": "off"` in `.harteburn/settings.json` turns it off.
+3. It reaches only your app's own port on this machine: an address or `localhost`, never a looked-up name (so nothing leaves through DNS), and each redirect is checked again. The attacker reads only its own worktree. The attacker agent can run one command, the request script, on its own run's folder; a hook refuses any other, and refuses any tool call that would write your Yes for you.
+4. The app runs in a throwaway worktree with only PATH, a throwaway HOME, PORT and NODE_ENV=test: no `.env`, no proxy, no keys. One run per repo, 30 minutes, at most 5 requests a second and 2000 a run.
+5. Findings come back in a fixed shape and go to triage as red tests. The board shows the last run's date and how many commits have come since.
+6. The Security help no longer promises a pass on production hosts.
+
+**Why.** Automated attackers probe every public surface within minutes of shipping; until now nobody on the team ran the same playbook first.
+
+**The architecture brief stays in plain English (staff 2026-12-27).**
+1. The brief compiler no longer reads "never drop a real rule for space". Out of room, it states the main rule in whole words, leaves the detail to the page and maps the rest as folded.
+2. The brief check refuses a rule written in shorthand (few spaces, or symbols standing in for words) and names it. It lives in each repo's own copy of `brief-stamp.mjs`: copy the template again to get it.
+3. The same file reads a push of any size (git's reply was capped at 1 MB, which failed a large push).
+
+**Why.** At its size limit, one product's brief had been squeezed week by week into a code no session could read.
+
+**Re-export HarteBurn to update existing projects.** Run the exporter again with the same target from an updated checkout. The Cursor, Copilot, Codex, Gemini and tools exports now include the dependencies needed to run the Prover helper. The `agents-md` export still writes only `AGENTS.md` and no longer directs users to run a helper it does not ship.
+
+## 0.28.20 — 2026-12-15
+
+**Every role now runs on the full model id, and every session start says when your settings name a bare model alias.**
 
 **What changed.**
-1. The board counts a Security run that received Claude Code's forwarded coordinator lines, but only when they come before the prompt and have exactly Claude Code's shape, and only restated word for word in its request. A forwarded line after the prompt still voids the run. A forwarded line whose author Claude Code does not know counts only as the owner's answer to a question ("Claude asked: … The answer: …") or as one of Claude Code's two own notices. Backported from 0.29.0 (unreleased), unchanged.
-2. A reminder without an id that carries a forwarded-line header now voids the run, before or after the prompt. Claude Code writes that header only inside a reminder with an id.
-3. The Security charter says forwarded context never sets the reviewer's range or scope (from 0.29.0, with its owner-approved word-budget raise of 2026-12-21).
+1. Each role file names `model: claude-opus-5-5`, not the alias `opus`; a test refuses an alias.
+2. At session start, if `~/.claude/settings.json` has a bare alias as its `model` (e.g. `"opus"`), the person and the model both see a ⛔ line saying so and naming the fix.
 
-**Not in it.** 0.28.20 (full model ids) and the rest of 0.29.0 stay on main.
-
-**Why.** No Security verdict dispatched since about 2026-12-16 had counted: a consumer repo's Security run answered "holds" (2026-12-23) and the board threw it away as steered.
+**Why.** Sessions kept landing on an older model (2026-12-15). The alias can resolve to it in a fresh session, and `/model opus` writes the alias back over a pinned id. Switch with `/model <full id>`.
 
 ## 0.28.19 — 2026-12-14
 
