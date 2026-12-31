@@ -103,6 +103,6 @@ Frame through an approved PRD ≤ 30 min when the design reuses existing mechani
    **Give Build a timebox per slice** (the build beat's `timebox`, from the slices' sizes) and,
    past 2×, offer the owner a cut.
 5. Report the checklist, Frame numbers and slices; ask the Go question
-   `node <plugin>/scripts/board-security.mjs --start-question 1` prints; start slice 1. **A started
+   `node <plugin>/scripts/board-security.mjs --slices-question` prints, once; start slice 1. **A started
    piece keeps its scope**; a production fix is its own piece, `kind:
    "prod-fix"`; an item that waits on an owner act sets `owner_act`. The board names each format.

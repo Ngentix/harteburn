@@ -9,7 +9,7 @@
 // items in beat `prd` never rendered. The page showed 0 minutes for every beat.
 
 import { randomBytes } from "node:crypto";
-import { seatSnapshot, startAsk } from "./seats.mjs";
+import { seatSnapshot, startAsk, slicesAsk, slicedPieces, goRef } from "./seats.mjs";
 import { roleOf } from "./paths.mjs";
 import { markdownTables } from "./walkthrough.mjs";
 import { accountQuestion, ACCOUNT_NAME, PROVIDER_NAME, ACCOUNT_HEADER, ACCOUNT_OPTIONS, ACCOUNT_DESCRIPTIONS } from "../hooks/harteburn-hook.mjs";
@@ -115,6 +115,33 @@ export const ADDED_GO_UNTIL = "2026-12-29T12:00:00.000Z";
 /** The highest piece number the board stamped as started before `iso` (0 when none). */
 export const existedBy = (stamps, iso) => Math.max(0, ...Object.entries(stamps?.pieces || {})
   .filter(([, v]) => Date.parse(String(v?.started_at ?? "")) < Date.parse(iso)).map(([k]) => Number(k)).filter(Number.isInteger));
+/**
+ * Records opened from this time (PRD-RC-FASTER-1, one Go per objective; owner's Go 2026-12-30): a sliced piece (1..N)
+ * goes doing only with the owner's Go on the Slices question as the pieces stand now. Only the move to doing is
+ * judged: the board stamps `slices_go` on a piece the first time it is doing or done under a matching Slices Go, and
+ * a later rewording of another piece never stops it. Records opened before keep today's behaviour (no Go for 1..N).
+ */
+export const SLICES_GO_FROM = "2026-12-31T00:00:00Z";
+/** What a piece's Slices Go stamp binds: its own n, text and check as they stood then. */
+const sliceRef = (p) => goRef(["slices-piece", p.n, p.text ?? "", p.check ?? ""]);
+/** The board's stamp on a sliced piece that went doing or done under a matching Slices Go (`started`, startGos's
+ * set): { at, ref }, ref bound to that piece's own n, text and check, so a rewording of the piece itself voids it
+ * and another piece's never does. A piece in any state but doing or done loses it (automated security review of
+ * 8d2adc4, M2; of d94ba4a). */
+export function stampSlicesGo(rec, stamps, started, now = new Date()) {
+  if (!Number.isInteger(stamps?.n)) return;
+  for (const p of rec?.pieces || []) {
+    const st = stamps.pieces?.[p?.n];
+    if (!st || !(p.n >= 1 && p.n <= stamps.n)) continue;
+    // Kept only while the piece is doing or done: any other state clears it (automated security review of d94ba4a).
+    if (!["doing", "done"].includes(p.state)) { delete st.slices_go; continue; }
+    if (["doing", "done"].includes(p.state) && started.has(p.n) && !slicesGoHeld(st, p)) st.slices_go = { at: now.toISOString(), ref: sliceRef(p) };
+  }
+}
+const STRICT_ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+const openedBefore = (opened, iso) => STRICT_ISO.test(String(opened ?? "")) && Date.parse(String(opened)) < Date.parse(iso);
+const slicesGoHeld = (st, p) => typeof st?.slices_go?.ref === "string" && st.slices_go.ref === sliceRef(p);
+export const slicesRefusal = (n) => `Piece ${n} is sliced but has no owner's Go on the Slices question as the pieces stand now: ask them the Go question the board prints.`;
 export const addedRefusal = (n) => `Piece ${n} was added after Slices without the owner's Go: ask them the Go question the board prints.`;
 /** Records opened from this date: a beat's replan is dated and carries a timebox (retro 2026-10-28, jg
  * ratified Change 1: beats ran past 2× with no replan in 5 retros). Its 2× stop was made informational
@@ -373,8 +400,17 @@ export function refusals(rec, now = Date.now(), { stamps, ledger, accounts = [],
   if (typeof n === "number") {
     for (let k = 1; k <= n; k++) if (!pieces.some((p) => p.n === k)) out.push(`Piece ${k} was removed, but Slices froze ${n} pieces: mark it dropped, never remove or renumber it`);
   }
+  // Fail closed: a record is exempt only when its opened_at is strict ISO and earlier than SLICES_GO_FROM; a missing,
+  // garbled or loosely parsed one ("garbage 1") is held to the rule (automated security review of 8d2adc4 M1, d94ba4a).
+  const slicesGoRule = typeof n === "number" && !openedBefore(stamps?.opened_at ?? rec.opened_at, SLICES_GO_FROM);
+  let slicesAsked = false;
   pieces.forEach((p, k) => {
     const at = `Piece ${p.n ?? k + 1}`;
+    // One Go per objective (PRD-RC-FASTER-1): the Slices question is printed once, under the first refused piece.
+    if (slicesGoRule && Number.isInteger(p.n) && p.n >= 1 && p.n <= n && !["todo", "dropped"].includes(p.state) && !slicesGoHeld(stamps?.pieces?.[p.n], p) && !startGo(p.n)) {
+      out.push(slicesAsked ? slicesRefusal(p.n) : `${slicesRefusal(p.n)}\n${slicesAsk(rec.id, slicedPieces(rec, stamps))}`);
+      slicesAsked = true;
+    }
     if (p.n !== k + 1) out.push(`${at} is row ${k + 1}: pieces are numbered 1..N in order`);
     if (!p.check) out.push(`${at} has no production check (\`check\`)`);
     if (!(p.price > 0)) out.push(`${at} has no price in build minutes (\`price\`)`);

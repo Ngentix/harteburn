@@ -36,6 +36,9 @@
 // (b) test fixture data with no source tag (see fixtureProblems); (c) lines removed from a loaded
 // file (budgets.mjs's loadedFiles) without --removed <ledger>, one row per removed sentence and
 // where its rule still lives. The brief carries the escapes, the fixtures' tags and the ledger.
+// The kind of after pass (PRD-RC-FASTER-3): one blind review (the diff's tests and its readers, each step, any
+// screen), unless the whole piece's diff touches a PER_PIECE path (risk-paths.mjs); only then the builder's guard
+// log and its escapes, the guard sweep and the swarm.
 // Before a build, the dispatcher sends only "Read <path> and follow it."
 // After a build, it sends the entire contents of <path>.prompt verbatim.
 
@@ -46,6 +49,8 @@ import { walkthrough, stepRanges, keepSteps, screensOf, SCREEN_ROWS, markdownTab
 import { proverPrompt } from "./prover-dispatch.mjs";
 import { createHash } from "node:crypto";
 import { stateDir } from "./paths.mjs";
+import { noCodePath, perPiecePath } from "./risk-paths.mjs";
+import { catchAll, globRe, HOUSE_RULES, parsePathTable, TABLE_HEADING } from "./globs.mjs";
 export { walkthrough, stepRanges, keepSteps, screensOf, SCREEN_ROWS };
 // The standalone export includes all static imports. Plugin budgets remain optional.
 const { loadedFiles } = await import("./budgets.mjs").catch(() => ({ loadedFiles: () => [] }));
@@ -74,7 +79,7 @@ const prd = readFileSync(prdPath, "utf8");
 
 
 const w = walkthrough(prd, prdPath);
-if (!w) fail(`no acceptance walkthrough found in ${prdPath} (no "## 0." or "Acceptance Walkthrough" section, no linked ACCEPTANCE-*.md)`, 1);
+if (!w) fail(`no acceptance walkthrough found in ${prdPath} (no "## 0." or "## <n>. Acceptance Walkthrough" section, no linked ACCEPTANCE-*.md)`, 1);
 
 const ranges = stepRanges(w.text);
 if (args.includes("--list-steps")) {
@@ -128,9 +133,45 @@ const chain = () => (existsSync(chainFile()) ? readFileSync(chainFile(), "utf8")
   }
 }) : []);
 
+/** The paths the project's own house-rules table names, as tests on a path: the table on disk now, the one
+ * committed at HEAD and the one at the piece's base, each read alone, so a piece that takes a row out is still held to it. A catch-all row beside
+ * named ones names nothing; a table of catch-all rows only names every path that is code. */
+function projectTables() {
+  const now = join(root, HOUSE_RULES);
+  const at = (c) => (git(["ls-tree", "--name-only", "--full-tree", c, "--", HOUSE_RULES], root) ? git(["show", `${c}:${HOUSE_RULES}`], root) : "");
+  const texts = [at(pieceBase), at("HEAD"), existsSync(now) ? readFileSync(now, "utf8") : ""];
+  const lists = texts.map((t) => (parsePathTable(t, TABLE_HEADING) || []).flatMap((r) => r.paths));
+  // In lower case, as globRe matches in any case.
+  const [was, ...later] = lists.map((l) => JSON.stringify([...new Set(l.map((g) => g.toLowerCase()))].sort()));
+  tableChanged = later.some((l) => l !== was);
+  return lists.flatMap((globs) => {
+    const named = globs.filter((g) => !catchAll(g)).map(globRe);
+    if (named.length) return [(f) => named.some((re) => re.test(f))];
+    return globs.length ? [(f) => !noCodePath(f)] : [];
+  });
+}
+let tables = [];
+/** Whether the piece changes which paths that table names (PRD-RC-FASTER-7): a row taken out would give its files the
+ * short pass from the next piece on, so the house rules file then counts as a named path itself. */
+let tableChanged = false;
+/** The PER_PIECE paths, and the paths the project's own table names, that the whole piece touches, committed,
+ * uncommitted or untracked, sorted, the house rules file last (the kind line names the first); a rename counts by both its paths. A re-pass judges from round 1's base, so a fix to one test never turns a sweep into a light pass; with
+ * no such base known it stays a sweep. */
+let floor = [];
+function floorOf() {
+  if (!pieceBase) return ["unknown (an earlier brief names no piece base)"];
+  // Base to HEAD as well as base to disk: a change committed and then put back on disk alone is still in the piece.
+  const touched = [["diff", "--no-relative", "--no-renames", "--name-only", "-z", pieceBase, "HEAD"], ["diff", "--no-relative", "--no-renames", "--name-only", "-z", pieceBase], ["ls-files", "--others", "--exclude-standard", "-z"]].flatMap((a) => git(a, root).split("\0"));
+  tables = projectTables();
+  // Named by its own content, not by git's list: `git update-index --assume-unchanged` hides the file from that.
+  if (tableChanged) touched.push(HOUSE_RULES);
+  return [...new Set(touched)].filter((f) => f && (perPiecePath(f) || (tableChanged && f === HOUSE_RULES) || tables.some((on) => on(f)))).sort((a, b) => (a === HOUSE_RULES) - (b === HOUSE_RULES) || (a < b ? -1 : 1));
+}
+
 let round = 1;
 let earlierPart = "";
 let repassBase = "";
+let pieceBase = "";
 if (args.includes("--repass")) {
   if (mode !== "after") fail("--repass is for --mode after: a re-pass checks a fix");
   if (args.includes("--base")) fail("--repass takes its base from the earlier brief (the commit that round tested); drop --base");
@@ -146,6 +187,9 @@ if (args.includes("--repass")) {
   const c = /^Commit under test: ([0-9a-f]{7,40})/m.exec(text);
   if (!c) fail(`--repass: ${prev} has no "Commit under test:" line`);
   repassBase = c[1];
+  // The whole piece's base, handed down from round 1. A brief from before that line says it only in round 1's diff.
+  pieceBase = /^Piece base: ([0-9a-f]{7,64})$/m.exec(text)?.[1] ?? (round === 2 ? /^## The change \(git diff ([0-9a-f]{7,64}) /m.exec(text)?.[1] : "") ?? "";
+  floor = floorOf();
   const vf = opt("--verdict");
   if (!vf || !existsSync(vf)) fail("--repass needs --verdict <file>: the earlier round's dispelled verdict, saved word for word");
   const verdict = readFileSync(vf, "utf8").trim();
@@ -157,17 +201,31 @@ if (args.includes("--repass")) {
     }
     earlierPart = `\n## The Lead's ruling before round ${round}\n\n${readFileSync(lf, "utf8").trim()}\n`;
   }
-  earlierPart = `\n## The earlier verdict (round ${round - 1})\n\nCheck each survivor it lists against the fix diff below first, then sweep the steps' guards again.\n\n${verdict}\n` + earlierPart;
+  earlierPart = `\n## The earlier verdict (round ${round - 1})\n\nCheck each ${floor.length ? "survivor" : "defect"} it lists against the fix diff below first, then ${floor.length ? "sweep the steps' guards" : "read the steps"} again.\n\n${verdict}\n` + earlierPart;
 }
 
 const sha = git(["rev-parse", "HEAD"], root);
+/** Round 1's base: --base, else the merge-base with origin/main, else the commit before. */
+function firstBase() {
+  if (opt("--base")) return opt("--base");
+  try { return git(["merge-base", "HEAD", "origin/main"], root); } catch { return "HEAD~1"; }
+}
+if (mode === "after" && round === 1) {
+  pieceBase = git(["rev-parse", "--verify", `${firstBase()}^{commit}`], root);
+  floor = floorOf();
+}
+if (args.includes("--role") && mode === "after" && !floor.length)
+  fail("--role is refused: this piece touches no PER_PIECE path (scripts/risk-paths.mjs) and none the project's table names, so one Prover judges all of it. Drop --role; the swarm is for a PER_PIECE diff.", 1);
+const kindLine = mode !== "after" ? "" : `Piece base: ${pieceBase}\n` + (floor.length
+  ? `Kind: a guard sweep, because this piece touches a ${!pieceBase || perPiecePath(floor[0]) ? "PER_PIECE path" : tableChanged && floor[0] === HOUSE_RULES ? `path it must not change unseen (it changes which paths the project's own table names, "## Security-domain paths"), treated as a PER_PIECE path` : `path the project's own table names (${HOUSE_RULES}, "## Security-domain paths"), treated as a PER_PIECE path`}: \`${floor[0]}\`.\n`
+  : `Kind: one blind review; this piece touches no PER_PIECE path (scripts/risk-paths.mjs)${tables.length ? " and none the project's own table names" : ""}, so it needs none of that list's extra checks.${tables.length ? "" : ` This project's house rules name no risky paths, so its login or payment code gets this short check too: name them in a "## Security-domain paths" table in ${HOUSE_RULES}.`}\n`);
 // The warm worktree's commands (tidy pass 2026-10-28: moved here from the Prover's charter, since the
 // brief is all the Prover is given). A reading member never opens it.
 const wt = join(stateDir(gitDir), "prover-wt");
 const worktreePart =
   `## Where you build: one warm worktree\n\n` +
   `- **The worktree** is \`${wt}\`. Create it once: \`git worktree add --detach ${wt} ${sha}\`. Each pass, move it: \`git -C ${wt} checkout --detach --force ${sha}\`, then \`git -C ${wt} clean -fd\`. Anything left in it is an earlier pass's: discard it this way, never \`git stash\` it. End the pass the same way, so the next one starts clean. No \`-x\`: its ignored build folder (\`target/\`, \`node_modules/\`) stays, so each build is incremental. The first time, set it up as the repo's \`CLAUDE.md\` says (packages, databases); later passes reuse it.\n` +
-  `- **Every mutation is made and built there**, one at a time, each run with a timeout (a hang is red), and undone with \`git -C ${wt} checkout -- .\` before the next. One warm build beats parallel cold ones.\n` +
+  (mode === "after" && !floor.length ? "- **Every test runs there**, each with a timeout (a hang is red).\n" : `- **Every mutation is made and built there**, one at a time, each run with a timeout (a hang is red), and undone with \`git -C ${wt} checkout -- .\` before the next. One warm build beats parallel cold ones.\n`) +
   `- ⛔ Never mutate or build in the main working tree: other sessions may share it. Never \`cargo clean\` the worktree or delete its build folder.\n\n`;
 const dirty = git(["status", "--porcelain"], root);
 const commitLine =
@@ -175,15 +233,32 @@ const commitLine =
   (dirty ? `⚠ The tree also has uncommitted changes; the warm worktree holds only this commit. Say so on your first line.\n` : "");
 
 
+const logRows = () => { const f = join(stateDir(gitDir), "mutations.jsonl"); return existsSync(f) ? readFileSync(f, "utf8").split("\n").filter((l) => l.trim()) : []; };
+/** The house rules' declared `Test command:` (CLAUDE.md or AGENTS.md), or undefined. */
+function declaredTestCommand() {
+  const rules = ["CLAUDE.md", "AGENTS.md"].map((n) => join(root, n)).filter((p) => existsSync(p)).map((p) => readFileSync(p, "utf8")).join("\n");
+  return rules.match(/^\s*[-*]?\s*\**Test command:?\**:?\s*`?([^`\n]+?)`?\s*$/im)?.[1]?.trim();
+}
+/** The builder's full test runs, one line, on every kind of pass; "" when none is logged. The builder writes the log and
+ * the pass is blind to its account, so a run is listed only when its command is the one the house rules declare (their
+ * words are printed, never the log's), with a commit id, pass or fail and a count; any other run is only counted. */
+function runsLineOf(rows) {
+  const runs = rows.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((m) => m?.test_command);
+  const command = declaredTestCommand();
+  const own = runs.filter((m) => m.test_command === command);
+  const other = runs.length - own.length;
+  const said = own.map((m) => `\`${command}\` on ${/^[0-9a-f]{7,64}$/.test(m.commit) ? m.commit.slice(0, 7) : "?"}: ${["pass", "fail"].includes(m.result) ? m.result : "?"}${Number.isInteger(m.tests) ? ` (${m.tests} tests)` : ""}`);
+  if (other) said.push(`${other} logged of a command the house rules do not declare`);
+  return said.length ? `\nThe builder's full runs: ${said.join("; ")}.\n` : "";
+}
 function mutationsPart(changed) {
   const f = join(stateDir(gitDir), "mutations.jsonl");
-  const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter((l) => l.trim()) : [];
+  const rows = logRows();
   const head = "\n## The builder's own mutations\n\n";
   if (!rows.length) return head + `none recorded (\`${f}\` is missing or empty). Say so first: breaking its own guards is the builder's job before yours.\n`;
   const cell = (v) => String(v ?? "").replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
   // The builder's full test runs (retro 2026-10-26 Change 2) are listed under the table, not in it.
-  const runs = rows.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((m) => m?.test_command);
-  const runsLine = runs.length ? `\nThe builder's full runs: ${runs.map((m) => `\`${m.test_command}\` on ${String(m.commit).slice(0, 7)}: ${m.result ?? "?"}${m.tests != null ? ` (${m.tests} tests)` : ""}`).join("; ")}.\n` : "";
+  const runsLine = runsLineOf(rows);
   const body = rows.filter((l) => { try { return !JSON.parse(l).test_command; } catch { return true; } }).map((l, i) => {
     try {
       const m = JSON.parse(l);
@@ -380,14 +455,7 @@ if (args.includes("--ruling")) {
 let diffPart = "";
 let dispatch = null;
 if (mode === "after") {
-  let base = opt("--base") || repassBase;
-  if (!base) {
-    try {
-      base = git(["merge-base", "HEAD", "origin/main"], root);
-    } catch {
-      base = "HEAD~1";
-    }
-  }
+  const base = repassBase || firstBase();
   const diff = git(["diff", base, "--", ".", ":(exclude)docs/architecture/BRIEF*.md"], root);
   const untracked = git(["ls-files", "--others", "--exclude-standard"], root);
   const changed = new Set([...git(["diff", "--name-only", base], root).split("\n"), ...untracked.split("\n")].filter(Boolean));
@@ -402,8 +470,9 @@ if (mode === "after") {
   // Retro 2026-10-23 (jg ratified Change 2): the Prover broke every guard itself on KIT-001's pieces
   // 1–10 because the builder logged none, and 8 of 13 passes ran 11–19 min against 8. A first pass
   // starts only once the builder has broken its own guards on this diff's code.
-  if (round === 1) {
-    const code = [...changed].filter((f) => !/\.(md|txt)$/i.test(f) && !f.startsWith("docs/"));
+  if (round === 1 && floor.length) {
+    // A PER_PIECE file moved or deleted away counts by its old path, which a rename-reading diff leaves out.
+    const code = [...new Set([...changed, ...floor])].filter((f) => !/\.(md|txt)$/i.test(f) && !f.startsWith("docs/"));
     const f = join(stateDir(gitDir), "mutations.jsonl");
     const logged = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return {}; } }) : [];
     const covered = logged.some((m) => code.includes(typeof m.file === "string" && isAbsolute(m.file) ? relative(root, real(m.file)) : m.file));
@@ -418,7 +487,7 @@ if (mode === "after") {
     process.exit(1);
   };
   // (a) Retro 2026-10-28 Change 2: a logged guard break names the ordinary ways around its guard.
-  {
+  if (floor.length) {
     const f = join(stateDir(gitDir), "mutations.jsonl");
     const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return {}; } }) : [];
     const e = escapesListed(rows);
@@ -457,8 +526,7 @@ if (mode === "after") {
   // needs the builder's own run of that command on the commit under test, logged in mutations.jsonl
   // as {"test_command": "<the command>", "commit": "<sha>", "result": "pass" | "fail"}.
   {
-    const rules = ["CLAUDE.md", "AGENTS.md"].map((n) => join(root, n)).filter((p) => existsSync(p)).map((p) => readFileSync(p, "utf8")).join("\n");
-    const testCommand = rules.match(/^\s*[-*]?\s*\**Test command:?\**:?\s*`?([^`\n]+?)`?\s*$/im)?.[1]?.trim();
+    const testCommand = declaredTestCommand();
     if (testCommand) {
       const f = join(stateDir(gitDir), "mutations.jsonl");
       const rows = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return {}; } }) : [];
@@ -519,7 +587,7 @@ if (mode === "after") {
     `\n\n## The change (git diff ${base.slice(0, 12)} — committed and uncommitted)\n\n` +
     "```diff\n" + diff + "\n```\n" +
     (untracked ? `\nUntracked files (read them directly):\n${untracked.split("\n").map((f) => "- " + f).join("\n")}\n` : "") +
-    mutationsPart(changed) +
+    (floor.length ? mutationsPart(new Set([...changed, ...floor])) : runsLineOf(logRows())) +
     readersPart(base) +
     outcomesPart +
     fixturesPart +
@@ -562,13 +630,16 @@ const task =
   mode === "before"
     ? "Mode 1 (before the build): turn every walkthrough step into a failing test, run each, and confirm it fails for the right reason. An abuse-case Done line gets an attack test that runs where its defence runs (a CI step, a scanner rule, a script), not only in the product's test framework, red on HEAD. Run that defence locally in the warm worktree (the CI step's own command, the scanner with the repo's config); never push to trigger it. Report one line per step." +
       (deletesPart ? " The house rules hold the client-deletes rule: add the \"Deletes and merges:\" lines its section asks for." : "")
+    : !floor.length
+    ? "Mode 2 (after the build): one blind review of this change against the walkthrough. Run the diff's tests. Run the Readers and callers list once, each with its gate command. For each step, read the code that does it and the test that would fail without it. Look at the page for anything a person sees. Then one verdict: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but no test would catch a step breaking: list each, the builder pins it, no re-pass). Name the tests. Tag each find `regression of this diff? y/n`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a \"conforms\" without it is a defect." +
+      (round > 1 ? ` This is round ${round}, after a defect: the brief carries the earlier verdict, and the diff runs only from the commit that round tested.` : "")
     : "Mode 2 (after the build): give one verdict on this change against the walkthrough: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but a test stays green with its guard gone: list each, the builder pins it, no re-pass). Run the Readers and callers list once, each with its gate command, before your verdict. Test names, a red-on-removal, and the screen for anything a person sees. Sweep every guard your steps depend on and list every survivor, not only the first red; when two or more share a cause, name the class and its structural fix. Tag each find `regression of this diff? y/n`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a \"conforms\" without it is a defect." +
       (round > 1 ? ` This is round ${round}, after a defect: the brief carries the earlier verdict, and the diff runs only from the commit that round tested.` : "");
 
 const out =
   `# Prover brief — ${new Date().toISOString()}\n\n` +
   `Assembled by harteburn/scripts/prove-prompt.mjs from files only. It contains no account by the builder; if anything here reads like one, say so and ignore it.\n\n` +
-  `Repo: ${root}\nPRD: ${prdPath}\nWalkthrough: ${w.source}\n${commitLine}${stepsLine}\n**Task.** ${task}\n\n` +
+  `Repo: ${root}\nPRD: ${prdPath}\nWalkthrough: ${w.source}\n${commitLine}${kindLine}${stepsLine}\n**Task.** ${task}\n\n` +
   (role ? ROLES[role] + "\n\n" : "") +
   (role === "reads" ? "" : worktreePart) +
   `## The acceptance walkthrough\n\n${walk}` +

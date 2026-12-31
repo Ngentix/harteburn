@@ -410,7 +410,8 @@ export function recordUnlocks(input, root, opts = {}) {
     // The board named in the question, not the repo's current one: a row for another board names nothing there.
     ...accounts.map((m) => ({ event: "account", via: "dialog", id: randomBytes(6).toString("hex"), ...point, board: m[1], provider: m[3], account: m[2] })),
     // Seats always written, [] off a Team license: the row says whose machine the click came from.
-    ...gos.map((f) => ({ event: "go", via: "dialog", id: randomBytes(6).toString("hex"), ...point, piece: f.piece, board: f.board, seats })),
+    // A Slices click is the whole record's (PRD-RC-FASTER-1): stored as kind "slices", with no piece number.
+    ...gos.map((f) => ({ event: "go", via: "dialog", id: randomBytes(6).toString("hex"), ...point, ...(f.kind === "slices" ? { kind: "slices" } : { piece: f.piece }), board: f.board, seats })),
   ].map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
 

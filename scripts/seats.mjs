@@ -103,6 +103,8 @@ export function seatSnapshot(rec, arch = "") {
 export const GO_HEADER = "Go";
 export const GO_OPTIONS = ["Go", "Not yet"];
 export const GO_START_DESCRIPTIONS = ["Claude builds this piece. Your answer is kept as the record that you agreed.", "Nothing is built. Tell Claude what to change."];
+// The Slices form's answers (PRD-RC-FASTER-1, one Go per objective): one click starts every sliced piece.
+export const GO_SLICES_DESCRIPTIONS = ["Claude builds these pieces, one after another. Your answer is kept as the record that you agreed.", "Nothing is built. Tell Claude what to change."];
 export const GO_CHANGE_DESCRIPTIONS = ["You agree with this change, so the piece can be Done with it.", "The piece cannot be Done until you choose Go or the change is undone."];
 export const GO_MAX = 600;
 const LINE_MAX = 160, LINES_SHOWN = 3;
@@ -120,6 +122,41 @@ const dayOf = (iso) => { const d = new Date(Date.parse(String(iso ?? ""))); retu
 /** The Start form: a piece the owner agrees to build (an added piece's go; the charter's first piece). */
 export const startQuestion = (board, piece) =>
   `Start building ${board} piece ${piece.n}: "${goText(piece.text)}"? Its Done lines are on the board. Ref ${goRef(["start", board, piece.n, piece.text ?? "", piece.check ?? ""])}.`;
+
+/**
+ * The sliced pieces as they stand now: 1..N, N the count Slices froze (the board's stamp `stamps.n`, else the
+ * record's copy `pieces_at_slices`); [] before Slices. The one filter the board's refusal, `--slices-question` and
+ * startGos all use, so the question each builds is the same and an added piece (n > N) is never in it.
+ */
+export function slicedPieces(rec, stamps) {
+  const n = Number.isInteger(stamps?.n) ? stamps.n : rec?.pieces_at_slices;
+  if (!Number.isInteger(n) || n < 1) return [];
+  return (rec?.pieces || []).filter((p) => Number.isInteger(p?.n) && p.n >= 1 && p.n <= n);
+}
+/**
+ * The Slices form (PRD-RC-FASTER-1, one Go per objective): one question that starts every sliced piece, 1..N, asked
+ * once at Slices. `pieces` are the sliced pieces as they stand now. Its Ref is goRef(["slices", board,
+ * [[n, text, check], ...]]), so a reworded piece or check, or another record, makes a different question and an
+ * earlier click on it counts for nothing. Each piece is shown "n: text", cut so the question fits GO_MAX; the whole
+ * text and check of each are printed under it (slicesAsk).
+ */
+export function slicesQuestion(board, pieces) {
+  const ps = (pieces || []).filter((p) => p && Number.isInteger(p.n));
+  const ref = goRef(["slices", board, ps.map((p) => [p.n, p.text ?? "", p.check ?? ""])]);
+  // One sliced piece reads "the one sliced piece ... Its", more read "all N sliced pieces ... Their"; goForm knows both.
+  const build = (list) => (ps.length === 1
+    ? `Start building the one sliced piece of ${board}: ${list}. Its Done lines are on the board. Ref ${ref}.`
+    : `Start building all ${ps.length} sliced pieces of ${board}: ${list}. Their Done lines are on the board. Ref ${ref}.`);
+  for (let max = LINE_MAX; max >= 8; max--) {
+    const q = build(ps.map((p) => `${p.n}: ${goText(p.text, max)}`).join("; "));
+    if (q.length <= GO_MAX) return q;
+  }
+  return build(`pieces ${ps.map((p) => p.n).join(", ")}, each named on the board`);
+}
+/** How the Slices question is asked: the question, then every sliced piece's whole text and check, escaped JSON. */
+export const slicesAsk = (board, pieces) =>
+  goAsk(slicesQuestion(board, pieces), GO_SLICES_DESCRIPTIONS,
+    (pieces || []).filter((p) => p && Number.isInteger(p.n)).map((p) => `- piece ${p.n} text: ${asciiJson(p.text ?? "")}\n  check: ${asciiJson(p.check ?? "")}`).join("\n"));
 
 const doneShown = (d) => (d && typeof d === "object" && typeof d.text === "string" ? d.text : JSON.stringify(d));
 const scopeShown = (s) => (s && typeof s === "object" ? [s.change, s.what].filter((x) => typeof x === "string" && x).join(": ") || JSON.stringify(s) : JSON.stringify(s));
@@ -205,6 +242,8 @@ export function archQuestion(board, n, files) {
 /** Which form a question is, by its first sentence and its Ref: { kind, board, piece, descriptions } or null. */
 const B = "([A-Za-z0-9._-]+)";
 const FORMS = [
+  // The Slices form names no piece: its click is the whole record's (kind "slices", piece null).
+  ["slices", new RegExp(`^Start building (?:all \\d+ sliced pieces|the one sliced piece) of ${B}: `), 1, 0],
   ["start", new RegExp(`^Start building ${B} piece (\\d+): "`), 1, 2],
   ["product", new RegExp(`^The Done lines of ${B} piece (\\d+) changed after it started\\.\\n`), 1, 2],
   ["product", new RegExp(`^What ${B} covers changed after piece (\\d+) started\\.\\n`), 1, 2],
@@ -215,7 +254,7 @@ export function goForm(question) {
   if (q.length > GO_MAX || !/ Ref [0-9a-f]{12}\.$/.test(q)) return null;
   for (const [kind, re, b, p] of FORMS) {
     const m = re.exec(q);
-    if (m) return { kind, board: m[b], piece: Number(m[p]), descriptions: kind === "start" ? GO_START_DESCRIPTIONS : GO_CHANGE_DESCRIPTIONS };
+    if (m) return { kind, board: m[b], piece: p ? Number(m[p]) : null, descriptions: kind === "start" ? GO_START_DESCRIPTIONS : kind === "slices" ? GO_SLICES_DESCRIPTIONS : GO_CHANGE_DESCRIPTIONS };
   }
   return null;
 }

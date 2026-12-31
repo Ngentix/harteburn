@@ -22,7 +22,7 @@ import { join, isAbsolute, relative, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMinutes, currentTimebox, assignIds, slugOf, refusals, runsFromLedger, applyStamps, heldToRules, LIVE_RULES_FROM, deferredRegression, triageRefusals, PROVER_BEFORE_FROM } from "./board-schema.mjs";
+import { stampSlicesGo, BEATS, STATE_WORD, OPEN, FINISHED, untold, normalize, doneOrder, beatMinutes, currentTimebox, assignIds, slugOf, refusals, runsFromLedger, applyStamps, heldToRules, LIVE_RULES_FROM, deferredRegression, triageRefusals, PROVER_BEFORE_FROM } from "./board-schema.mjs";
 import { securityCheck, sessionFiles, headOf, SAFE, namedAccounts, isSecurity, startsAtOwnHead, codeChanged, uncommittedCode } from "./board-security.mjs";
 import { seatGate, startGos } from "./seat-gate.mjs";
 import { boardLine as attackerLine } from "./attack.mjs";
@@ -332,6 +332,9 @@ export function settle(raw, file, now = new Date(), { persist, ledger, root, hom
   // An added piece's Go click on the Start question (PRD-RC-SECURITY-19 step 19), read before securityCheck
   // tidies the click copies, so the copy is kept.
   const started = root ? startGos(root, record, stamps, ledger) : new Set();
+  // A sliced piece that is doing or done under a matching Slices Go keeps it while its own text and check stand
+  // (PRD-RC-FASTER-1): only its move to doing is judged, so a later rewording of another piece never stops it.
+  stampSlicesGo(record, stamps, started, now);
   // A done piece that changed a security-domain path needs a Security verdict (rc-security piece 3).
   const security = securityCheck(root, record, stamps, seats.ledger, { local });
   // Which done pieces changed code: each needs its Prover run before the build (board-schema.mjs refusals).

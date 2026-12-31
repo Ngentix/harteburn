@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readLicense } from "./login.mjs";
 import { licenseHome } from "./paths.mjs";
 import { acceptances, withClicks, answerOf, goClicks, boardGit } from "./board-security.mjs";
-import { SEAT_PUBLIC_KEY, seatRefusal, seatVerdict, verifiedSeats, changeQuestion, changeInFull, archInFull, archQuestion, startQuestion } from "./seats.mjs";
+import { SEAT_PUBLIC_KEY, seatRefusal, seatVerdict, verifiedSeats, changeQuestion, changeInFull, archInFull, archQuestion, startQuestion, slicesQuestion, slicedPieces } from "./seats.mjs";
 
 // The board's own git (SAFE, filters off, no lazy fetch): a repo's filter driver or upload-pack never runs on a
 // render (Security on a9a5d5f..d3675ca, F1).
@@ -64,19 +64,32 @@ export function seatGate(root, rec, stamps, ledger, opts = {}) {
 }
 
 /**
- * The added pieces the owner's latest click on the Start question, as the board shows it now, says Go to
- * (PRD-RC-SECURITY-19 step 19): a Set of piece numbers. Any license or none: the Start Go is a record.
+ * The pieces the owner's Go starts (PRD-RC-SECURITY-19 step 19; PRD-RC-FASTER-1): a Set of piece numbers. An added
+ * piece is in it when the owner's latest click on its Start question, as the board shows it now, says Go. Every
+ * sliced piece (1..N) is in it when the latest click on the Slices question, as the board shows it now (every
+ * sliced piece's text and check, this record's id), says Go: one Go per objective. A Slices click never starts an
+ * added piece (n > N). Any license or none: the Go is a record.
  */
 export function startGos(root, rec, stamps, ledger, { env = process.env } = {}) {
   if (!root || !rec?.id) return new Set();
   if (stamps) stamps.clicks ||= {};
   return withClicks(stamps?.clicks, rec.id, () => {
     const latest = new Map();
+    const sliced = slicedPieces(rec, stamps);
+    const slicesNow = sliced.length ? slicesQuestion(rec.id, sliced) : null;
+    let slices = null;
+    const n = sliced.length ? Math.max(...sliced.map((p) => p.n)) : 0;
     for (const c of goClicks(root, rec.id, ledger, { env })) {
+      if (c.kind === "slices") { if (slicesNow && c.question === slicesNow) slices = c; continue; }
+      // A Start Go counts only for an added piece (n > N): a sliced piece is decided by the latest matching Slices
+      // click alone, so a Start Go never outvotes a later Not yet (automated security review of 8d2adc4, M3).
+      if (Number.isInteger(c.piece) && c.piece <= n) continue;
       const p = (rec.pieces || []).find((x) => x?.n === c.piece);
       if (p && c.kind === "start" && c.question === startQuestion(rec.id, p)) latest.set(c.piece, c);
     }
-    return new Set([...latest].filter(([, c]) => c.word === "Go").map(([n]) => n));
+    const out = new Set([...latest].filter(([, c]) => c.word === "Go").map(([n]) => n));
+    if (slices?.word === "Go") for (const p of sliced) out.add(p.n);
+    return out;
   });
 }
 

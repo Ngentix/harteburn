@@ -4,7 +4,7 @@ import { join, dirname } from "node:path";
 
 export function walkthrough(md, mdPath) {
   const lines = md.split("\n");
-  const start = lines.findIndex((l) => /^## (0\.\s*)?Acceptance Walkthrough/i.test(l) || /^## 0\./.test(l));
+  const start = lines.findIndex((l) => /^## (\d+\.\s*)?Acceptance Walkthrough/i.test(l) || /^## 0\./.test(l));
   if (start >= 0) {
     let end = lines.findIndex((l, i) => i > start && /^## /.test(l));
     if (end < 0) end = lines.length;

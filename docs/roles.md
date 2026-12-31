@@ -51,9 +51,9 @@ There is no Engineer agent. The owner decided on 2026-10-14 that the Tech Lead b
 1. **Before the build.** It turns each walkthrough step into the narrowest test that would observe the outcome from outside: an HTTP response, a page state, a stored row. It runs each test and confirms it fails *for the right reason*. When the change touches how runs or records are stored, merged, counted or compared, one test replays a real production record set (a committed `prod-<what>-<date>.json` fixture) and checks that counts and identities survive (2026-10-18: tests used one check per name, production had 14, and a release kept 1 of 14).
 2. **After the build, the verdict.**
    - It runs the tests; every one must pass.
-   - It reads the builder's own mutation results (in its brief) and re-runs one only when it looks wrong. It removes the guards the builder did not, sees each test go red, and restores the guard. A test that stays green with its guard gone proves nothing.
+   - After a build it does one blind review. Only on a `PER_PIECE` diff, it reads the builder's own mutation results (in its brief) and re-runs one only when it looks wrong. There it also removes the guards the builder did not, sees each test go red, and restores the guard. A test that stays green with its guard gone proves nothing.
    - It builds and mutates only in its own warm worktree (`<git dir>/harteburn/prover-wt`), never in the working tree, so a pass takes 8 minutes or less (2026-10-18: a cold copy per pass averaged 13.1 minutes and filled the disk).
-   - On a walkthrough of 4 or more steps it works as a swarm of 2–3: one member builds, the others only read their steps. The change is proven only when every member says so.
+   - On a `PER_PIECE` diff (`scripts/risk-paths.mjs`, or a path the project's own Security-domain table names) with a walkthrough of 4 or more steps it works as a swarm of 2–3: one member builds, the others only read their steps. The change is proven only when every member says so.
    - It looks at the page for anything a person sees.
    - It checks exact shapes, such as "exactly once", not "at least", and the negative case.
 3. **On a PRD panel.** It attacks testability: pass bars that cannot fail, expected results an agent satisfies by saying so, unmeasured "measured" claims, steps with nothing observable. It then derives the test list from the walkthrough.
@@ -152,7 +152,7 @@ There is no Engineer agent. The owner decided on 2026-10-14 that the Tech Lead b
 
 ## Team seats
 
-On a Team license, each person has one seat. Cloud, Enterprise and no license have no seat checks. A go is a click: Claude asks the Go question (header **Go**, answers **Go** and **Not yet**), and the seat holder chooses on their own computer. Nobody types a go: a typed `go piece n:` counts for nothing.
+On a Team license, each person has one seat. Cloud, Enterprise and no license have no seat checks. A go is a click: Claude asks the Go question (header **Go**, answers **Go** and **Not yet**), and the seat holder chooses on their own computer. Nobody types a go: a typed `go piece n:` counts for nothing. There is one Go per objective: the owner's Go on the Slices question starts every sliced piece; a piece added after Slices takes its own Start Go.
 
 **Not active yet.** Until the production signing key ships, no seat verifies: on a Team license the board refuses every Done-line, scope or architecture-doc change, and every risk accept.
 

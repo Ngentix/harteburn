@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.30.0 — 2026-12-30 (rc-faster)
+
+**HarteBurn asks you less and repeats fewer checks.** How much faster it is on a low-risk change is not measured yet.
+1. **One Go per objective.** When the pieces are planned you get one Go question that covers all of them. A piece added or reworded later asks again.
+2. **A review survives a commit that changes no code.** A Security verdict and a full test pass still count after commits that touch only the changelog, retros, review notes or specs. Any code in between ends that, even if a later commit takes it back. A version bump counts as code.
+3. **A shorter check after the build.** The Prover does one blind review. The long check, which breaks each guard on purpose, runs only when a piece touches a risky path.
+4. **Your project's own risky paths get the long check.** Name them in a `## Security-domain paths` table in `docs/_house-rules.md`. A change to which paths that table names gets the long check too, so a deleted row can't slip past. With no table, only the plugin's own list counts, so your login or payment code gets the short check.
+5. **Your own messages no longer void a Security review.** A message you sent that Claude Code copies to the reviewer counts as background when it exactly matches your message in the session record.
+6. **One release per objective** is this repo's own rule now. Every piece still gets its own proof and its own Security review.
+
+**Fixed.** The after-build check now judges what was committed as well as what is on disk. Twelve tests no longer fail when your Claude settings name a model by its short name, and two render-speed tests no longer fail at random on a busy machine.
+
 ## 0.29.1 — 2026-12-29 (rc-security piece 20)
 
 **A Security review the builder stopped no longer asks the owner anything (jg 2026-12-29: "asking me is pointless").**

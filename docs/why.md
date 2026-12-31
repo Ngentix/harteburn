@@ -13,7 +13,7 @@ Two more gaps sat underneath:
 
 | Before | With HarteBurn |
 |---|---|
-| The builder decides it is done | A Prover who never saw the builder's account proves it: tests written first, a guard removed to watch the test fail, the page looked at |
+| The builder decides it is done | A Prover who never saw the builder's account proves it: tests written first, one blind review of the change, the page looked at; on a `PER_PIECE` path, a guard removed to watch the test fail |
 | The owner is the first independent reader of a PRD | Blind reviewers (Product, the Architect, the Prover, and the Designer on anything a person sees) and a reconciler read it first; the owner gets one table of decisions |
 | The architecture is in the room when remembered | A compiled brief of each product's architecture is in every session and every agent, kept current by a gate |
 | Settled decisions live in one agent's memory | They live in each repo's `docs/_house-rules.md`, dated, readable by everyone and every agent |

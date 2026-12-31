@@ -19,6 +19,12 @@ export function globRe(glob) {
   return new RegExp(`^${re}$`, "i");
 }
 
+/** Where a project names its own risky paths: read by the board's Done lock and by the Prover's brief. */
+export const HOUSE_RULES = "docs/_house-rules.md";
+export const TABLE_HEADING = /^## Security-domain paths\s*$/;
+/** A row that matches every file: it names none. */
+export const catchAll = (glob) => glob === "**" || glob === "**/*";
+
 /** A table cell as its comma-separated entries, backticks removed. */
 export const cellItems = (cell) =>
   cell

@@ -62,6 +62,7 @@ export function loadSources(repo) {
     walkthroughScript: readFileSync(join(PLUGIN, "scripts/walkthrough.mjs"), "utf8"),
     dispatchScript: readFileSync(join(PLUGIN, "scripts/prover-dispatch.mjs"), "utf8"),
     pathsScript: readFileSync(join(PLUGIN, "scripts/paths.mjs"), "utf8"),
+    riskScripts: ["risk-paths.mjs", "globs.mjs", "git-safe.mjs"].map((f) => [f, readFileSync(join(PLUGIN, "scripts", f), "utf8")]),
     version: JSON.parse(readFileSync(join(PLUGIN, ".claude-plugin/plugin.json"), "utf8")).version,
   };
 }
@@ -208,6 +209,7 @@ function scripts(src) {
     "scripts/harteburn/walkthrough.mjs": src.walkthroughScript,
     "scripts/harteburn/prover-dispatch.mjs": src.dispatchScript,
     "scripts/harteburn/paths.mjs": src.pathsScript,
+    ...Object.fromEntries(src.riskScripts.map(([f, text]) => [`scripts/harteburn/${f}`, text])),
   };
 }
 

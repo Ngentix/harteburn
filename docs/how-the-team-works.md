@@ -37,7 +37,7 @@ Agile without the bookkeeping. Each beat is timeboxed; the Tech Lead (the main s
 | **Frame** (`/frame`) | Product + Tech Lead | 10 min | The objective in production terms, with numbers (time, cost, what the persona sees). Product rejects what the product would reject. Each Done line lists its items, a write-end row for each item that moves data (every field the destination requires, and its source), and where it is proven (production, canary or stub). Every open Change from earlier retros joins the checklist. |
 | **Ready** | Tech Lead (+ Architect for new infrastructure) | 15 min; 60 min when the record names `providers` | A full production snapshot of the rows involved; production-latency numbers per step; a rehearsal plan for new infrastructure; the Architect's rules-hold check on the touched paths. A new provider: one real sign-in, list and write, each a `live_reads` row with its resource and reply shape, before Slices prices a piece; the write goes only to an account the owner names first, by a click on the board's fixed question (or their own `test account <provider>: <account>`) |
 | **Slices** | Tech Lead (+ Lead's price for any bundle) | 5 min | Numbered pieces 1..N, each with its production check, a price in build minutes and a timebox, frozen (a piece added later needs the owner's dated go and says what it delays: `"holds_back": "<what> by ~N h"`); the quick win ships first, alone; the Prover returns any Done line that cannot pass in this objective |
-| **Build + prove** | Prover tests first; Tech Lead builds; one proof pass per slice | per piece | A find joins only inside the piece it blocks, or as a new piece by the owner's dated go; otherwise it goes on a named, priced list (Product's triage). Each find is tagged `regression of this diff? y/n`; a `y` or a `mistake` is fixed inside its piece, never dropped or blocked. A first `/prove after` needs `--readers <file>` or `--no-new-outcome "<why>"`. The builder breaks its own guards and lists their escapes first; guard removal only on guards that log does not cover, in the Prover's warm worktree, with a timeout; every survivor in one pass; the Architect runs in the same message as the Prover; a pass takes 8 minutes or less. A second dispel of one step goes to the Lead (≤ 5 min ruling), never a third automatic round |
+| **Build + prove** | Prover tests first; Tech Lead builds; one proof pass per slice | per piece | A find joins only inside the piece it blocks, or as a new piece by the owner's dated go; otherwise it goes on a named, priced list (Product's triage). Each find is tagged `regression of this diff? y/n`; a `y` or a `mistake` is fixed inside its piece, never dropped or blocked. A first `/prove after` needs `--readers <file>` or `--no-new-outcome "<why>"`. The after pass is one blind review: the diff's tests and readers, each step, any screen. Only a diff on a `PER_PIECE` path (`scripts/risk-paths.mjs`: the Done lock, hooks, login, publishing, the service; or a path the project's own Security-domain table names) gets more: the builder breaks its own guards and lists their escapes first, then the Prover removes the guards that log does not cover, in its warm worktree, with a timeout, every survivor in one pass; the Architect runs in the same message as the Prover; a pass takes 8 minutes or less. A second dispel of one step goes to the Lead (≤ 5 min ruling), never a third automatic round |
 | **Done review** (`/done`) | Product, in production | 10 min | Done, or not done and why, against the Frame's numbers. A green gate is not done |
 | **Retro** (`/retro`) | Tech Lead, with the owner | 10 min | In `retros/`: lean (one page) by default, full (built from each role's own evaluation, written blind) or dismissed, **the owner's (or Product's) call**. The owner **ratifies** each Change (yes / no / modify) and every yes is built in the same session as a mechanism, not prose. **An objective is closed when its Done verdict and its retro (or dismissal) are filed** |
 
@@ -101,7 +101,7 @@ flowchart LR
 
 ### A bug
 
-Prover's red test → fix → green, and red again once the guard is removed → Product, in one line, only if a customer-facing word changed.
+Prover's red test → fix → green (on a `PER_PIECE` path, red again once the guard is removed) → Product, in one line, only if a customer-facing word changed.
 
 ## Who decides
 
@@ -142,13 +142,14 @@ not sufficient.
 
 **A slice is done when:**
 - tests derived from the walkthrough were red before the change and green after
-- one guard was removed and seen red
+- on a `PER_PIECE` path, one guard was removed and seen red
 - the Prover says **proven**, from the diff and walkthrough alone
 - the Architect says **conforms**, or the architecture page was updated in the same change
 - the brief is current, and the pages gate passes: code on the repo's page map changed with one of its pages, or the commit that changed it says `Pages-unchanged: <why>`
 - for a screen a vendor or a vendor's customer sees, Product named its help topics, and they are true
 - a piece whose diff changes a security-domain path (the house rules' table) has a `harteburn:security` verdict that covers it, **holds**, or the owner's own click on **Accept** in the question the board's refusal prints (`acceptQuestion`: the finding in the board's own words, header `Accept`, options `Accept` / `Fix it first`). From 0.28.0 the owner accepts by that click only; an `accept piece <n>:` line typed before 2026-11-07 keeps counting, one typed later clears nothing. Commit first, then dispatch Security with exactly the prompt the command in the board's refusal prints (`node <plugin>/scripts/board-security.mjs --prompt <the piece's start> HEAD`, with the record and piece when there are open refusals): copy it as printed. The board reads the verdict from the run's transcript and refuses Done without it, and a narrowed prompt does not count
 - each find tagged `regression of this diff? y/n`; a `y` or a `mistake` was fixed in its piece, never dropped
+- one Go per objective: at Slices the owner answers one Go question that starts every sliced piece; a piece added later takes its own Start Go
 - on a Team license: a Done-line or scope change has the product owner's Go click on the Go question, an architecture-doc change the architecture owner's, and a risk accept is the security owner's (only theirs counts, on the board and at the push gate); see [Team seats](roles.md#team-seats)
 - the owner was asked before the full gate
 
