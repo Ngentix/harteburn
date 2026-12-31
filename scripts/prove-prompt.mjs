@@ -59,6 +59,21 @@ const { loadedFiles } = await import("./budgets.mjs").catch(() => ({ loadedFiles
 
 const args = process.argv.slice(2);
 
+/** Why a run that exited 0 proves nothing, or "": it ran no test. node counts a file that declares none as one passing
+ * test named after it, so such a file must at least assert something. */
+function noTests({ file, argv, log }, cwd) {
+  const out = readFileSync(log, "utf8");
+  if (argv[0] === "cargo") {
+    const ran = [...out.matchAll(/^running (\d+) tests?$/gm)];
+    return ran.length && ran.every((m) => m[1] === "0") ? "ran no test" : "";
+  }
+  if (argv[0] !== "node") return "";
+  const n = /^(?:#|\u2139) tests (\d+)$/m.exec(out)?.[1];
+  if (n === "0") return "ran no test";
+  const fileOnly = n === "1" && out.split("\n").some((l) => /^(?:ok 1 - |\u2714 )/.test(l) && l.includes(basename(file)));
+  // On purpose a loose word search: it may miss a file whose tests are gone but whose imports stayed, rather than fail a real script.
+  return fileOnly && !/\b(?:assert|expect|test|it|describe|throw|process\.exit|exitCode)\b/.test(readFileSync(join(cwd, file), "utf8")) ? "holds no test and asserts nothing" : "";
+}
 const PER_FILE_MS = 20 * 60_000;
 /** A word for a POSIX shell: plain when it needs no quotes. */
 const quoted = (p) => (/^[\w./:=@,+-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`);
@@ -96,7 +111,7 @@ export async function runReaders(list, { cwd = process.cwd(), limitMs = PER_FILE
     const timer = setTimeout(() => { late = true; kill(child); }, limitMs);
     const finish = (why) => { if (over) return; over = true; clearTimeout(timer); live.delete(child); end(why); };
     child.on("error", (e) => finish(`could not start: ${e.message}`));
-    child.on("close", (code, signal) => finish(late ? `stopped after ${Math.round(limitMs / 1000)} s` : code === 0 ? "" : `exit ${code ?? signal}`));
+    child.on("close", (code, signal) => finish(late ? `stopped after ${Math.round(limitMs / 1000)} s` : code === 0 ? noTests(x, cwd) : `exit ${code ?? signal}`));
   });
   const lane = async (q) => { for (let x; (x = q.shift());) await one(x); };
   // The cargo lane is one of the 8, and takes other files once its own are done.
@@ -397,8 +412,10 @@ export function gateArgv(path, pkgOf, targetsOf = () => null) {
   }
   // Read as an option, with "./" before it too: node --test drops the "./" (seen on v22.24.0).
   if (path.startsWith("-")) return null;
-  if (/\.py$/.test(path)) return ["python3", "-m", "pytest", path];
-  if (/\.m?js$/.test(path)) return ["node", "--test", path];
+  // pytest reads "@file" as a file of arguments and "::" as a test's name; node --test reads the rest as a pattern, and
+  // one that matches nothing passes (a failing `[id].test.mjs` came back green on 0.30.1).
+  if (/\.py$/.test(path)) return /^@|::/.test(path) ? null : ["python3", "-m", "pytest", path];
+  if (/\.m?js$/.test(path)) return /[*?[\]{}\\]|[+@!]\(/.test(path) ? null : ["node", "--test", path];
   return null;
 }
 let readersList = [];

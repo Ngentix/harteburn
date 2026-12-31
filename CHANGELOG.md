@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.2 — 2026-12-31 (rc-faster piece 9)
+
+**Two false all-clears fixed.** Both are in 0.30.1 and earlier.
+1. **The daily security notice always says how much it left out.** With six or more vulnerable packages it could show four and not mention the rest, or not say that some packages went unchecked. Those lines now always appear.
+2. **A test file that did not run is no longer a pass.** In the after-build check, a test file named like `[id].test.mjs` came back green without running. Such names are now listed to run by hand, and a run that finds no test, or an empty test file, counts as a failure. Not covered: a JavaScript test file whose tests were deleted but which still mentions `test` or `assert`, for example in an import, still passes.
+3. **Help corrected** on what the after-build check covers and how an added piece gets its Go.
+
 ## 0.30.1 — 2026-12-31 (rc-faster piece 8)
 
 **The short check after a build is short.** On one real low-risk change it took 31.2 minutes on 0.30.0 and 6.5 now, against a target of 8 (one change, one run, in a repo whose tests all passed before the change; with five test files already failing it took 17.4).

@@ -295,20 +295,23 @@ export function currentLines(root) {
     if (shown.at === r.at) return "";
     const matches = (Array.isArray(r.matches) ? r.matches : []).map(clean).filter(Boolean);
     const unread = (Array.isArray(r.unread) ? r.unread : []).filter((f) => is(SHAPE.file, f));
-    const lines = [];
-    let used = 0;
-    const add = (l) => { if (used + l.length + 1 > BLOCK_CAP) return false; lines.push(l); used += l.length + 1; return true; };
-    // The notice goes first, and counts as given only once it is in the block (automated review of 29a2321, #5).
-    const noticed = !!shown.noticed || add(NOTICE(licenseHome()));
-    let shownCount = 0;
-    for (const x of matches.slice(0, SHOW_MATCHES)) { if (!add(lineOf(x))) break; shownCount++; }
+    // What must be said goes in whatever the length (the notice, and every line that says something was left out); the
+    // package lines and the unread files' names share what is left of the cap. Before 0.30.2 the counts were the lines
+    // cut, so six packages could show as four with no word of the rest.
     const total = Number.isInteger(r.match_count) && r.match_count >= matches.length ? r.match_count : matches.length;
-    const more = total - shownCount;
-    if (more > 0) add(`Security: and ${more} more packages with advisories, listed in .git/harteburn/security-current.json.`);
-    if (Number.isInteger(r.not_asked) && r.not_asked > 0) add(`Security: ${r.not_asked} packages were not checked for advisories (over the daily limit of ${BATCH * MAX_BATCHES}).`);
-    if (Number.isInteger(r.partial) && r.partial > 0) add(`Security: ${r.partial} packages were only partly checked for advisories (OSV answered in part); the next daily read asks again.`);
-    for (const f of unread) add(`Security: ${f} was not checked for advisories (format not read).`);
-    writeWhole(shownFile, JSON.stringify({ at: r.at, noticed }) + "\n");
+    const moreOf = (n) => `Security: and ${n} more packages with advisories, listed in .git/harteburn/security-current.json.`;
+    const unreadMore = (n) => `Security: and ${n} more files were not checked for advisories (format not read).`;
+    const notice = shown.noticed ? [] : [NOTICE(licenseHome())];
+    const counts = [];
+    if (Number.isInteger(r.not_asked) && r.not_asked > 0) counts.push(`Security: ${r.not_asked} packages were not checked for advisories (over the daily limit of ${BATCH * MAX_BATCHES}).`);
+    if (Number.isInteger(r.partial) && r.partial > 0) counts.push(`Security: ${r.partial} packages were only partly checked for advisories (OSV answered in part); the next daily read asks again.`);
+    let left = BLOCK_CAP - [...notice, ...counts, ...(total ? [moreOf(total)] : []), ...(unread.length ? [unreadMore(unread.length)] : [])].reduce((n, l) => n + l.length + 1, 0);
+    const fit = (all) => { const out = []; for (const l of all) { if (l.length + 1 > left) break; out.push(l); left -= l.length + 1; } return out; };
+    const found = fit(matches.slice(0, SHOW_MATCHES).map(lineOf));
+    const files = fit(unread.map((f) => `Security: ${f} was not checked for advisories (format not read).`));
+    const lines = [...notice, ...found, ...(total > found.length ? [moreOf(total - found.length)] : []), ...counts, ...files,
+      ...(unread.length > files.length ? [unreadMore(unread.length - files.length)] : [])];
+    writeWhole(shownFile, JSON.stringify({ at: r.at, noticed: true }) + "\n");
     return lines.join(" ");
   } catch {
     return "";
