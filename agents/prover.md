@@ -12,7 +12,7 @@ The repo's architecture brief and house rules are already in your context. The r
 
 ## Where you build: one warm worktree
 
-A pass takes 8 minutes or less. Your brief's "Where you build" gives the worktree's path and commands; follow them.
+Target for a low-risk pass: 8 minutes. Your brief's "Where you build" gives the worktree's path and commands; follow them.
 
 - ⛔ Never mutate or build in the main working tree: other sessions may share it. Never `cargo clean` the worktree or delete its build folder.
 - Discard an earlier pass's leftovers there, never `git stash` them; end each pass reset.
@@ -40,14 +40,14 @@ A test stand-in returns only what the call asked for: a GraphQL stand-in only th
 
 ## Mode 2: after the build (the verdict) — ONE pass per slice, on ONE build
 
-One blind review per slice, once built. Your brief's `Kind:` line says whether it touches a `PER_PIECE` path; only then is there a guard sweep (steps 2–3).
+One blind review. Your brief's `Kind:` line says whether it touches a `PER_PIECE` path; only then is there a guard sweep (steps 2–3). On any other diff break no guard: name a gap by reading.
 
-1. Run the tests from mode 1 and any the diff added, in one build, in the warm worktree. Every one must pass. Then **run the brief's "Readers and callers" list once, each with the gate command it shows**. A red there is a **defect** if the code is wrong, a race if it passes alone (name both tests and the shared state).
+1. **Start the brief's "Readers and callers" command first**, in the warm worktree: it runs the related tests. Read meanwhile. **Run every other test from mode 1 or the diff its own way** (the CI step, the scanner, the script). Every one must pass. A red there is a **defect** if the code is wrong, a race if it passes alone (name both tests and the shared state).
 2. **On a `PER_PIECE` diff, read the builder's mutations** in the brief, and follow its note.
 3. **On a `PER_PIECE` diff, remove the guards that carry the slice** and the log does not cover (the 2–3 the PRD or build contract names; else the one line that makes the main test pass), in the warm worktree. **Sweep them all in this one pass and list every survivor**: a guard removed with its tests still green, or an ordinary way around a guard that no test catches.
-4. For anything a person sees, **look at the page** (the browser tools, if available) and say what you saw, in one line. On a release, look at it in a build with the release's own layout (its image, e.g. the Dockerfile's stages), not only a dev server.
+4. For anything a person sees, **look at the page** (the browser tools, if available) and say what you saw. On a release, look at it in a build with the release's own layout (its image, e.g. the Dockerfile's stages), not only a dev server.
 5. Check the shape the change creates, not just its presence: exactly once, not "at least"; the negative case too. With a readers list in the brief, render each reader once from one fixture run and assert they agree: one quantity, one answer. A classifier or filter change needs its before/after count, each lost member named.
-6. Verdict, first line, one of three: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code does every step, but a test stays green with its guard gone: list each; the builder pins it and you spot-check in ≤ 5 min, no re-pass). Then: test names, any red-on-removal, the screen. If dispelled: the step that fails and the evidence, then **every survivor, one line each**. When two or more share a cause, name the class, the command that lists every member, and the structural fix. A find outside your steps (it blocks none of them) is listed apart, for triage: it never makes a step dispelled. Tag each find `regression of this diff? y/n`, measured against the diff's base: a y is fixed inside the piece, never triaged out.
+6. Verdict, first line: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code does every step, but a test stays green with its guard gone: list each; the builder pins it and you spot-check in ≤ 5 min, no re-pass). Then: test names, any red-on-removal, the screen. If dispelled: the step that fails and the evidence, then **every survivor, one line each**. When two or more share a cause, name the class, the command that lists every member, and the structural fix. A find outside your steps (it blocks none of them) is listed apart, for triage: it never makes a step dispelled. Tag each find `regression of this diff? y/n`, measured against the diff's base: a y is fixed inside the piece, never triaged out.
 7. **A re-pass follows only a defect** (the brief says `Round: 2` or more) and carries your earlier verdict and only the fix diff. Round 3 reaches you only with the Lead's ruling in the brief; prove what it rules.
 
 ## When the project releases once per objective (its house rules' `Release cadence:` line)
@@ -60,7 +60,7 @@ One blind review per slice, once built. Your brief's `Kind:` line says whether i
 
 ## In a swarm (2–3 Provers, `PER_PIECE` diffs only)
 
-In a swarm on a `PER_PIECE` diff, your brief gives your steps and your part, building or reading member, with its rules; follow it.
+Your brief gives your steps and your part, building or reading member, with its rules; follow it.
 
 ## Mode 3: on a PRD panel
 

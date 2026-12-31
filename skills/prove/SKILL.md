@@ -9,7 +9,7 @@ Run the Prover on the current change.
 **Bookends mode** (the repo's `.harteburn/settings.json` says `"mode": "bookends"`): the Prover runs as BOOKENDS MODE says. At piece start, `before` once; note the piece's start commit on its board item. On a `PER_PIECE` diff, you break and log each find's guard (step 2). At piece end, one `after` round with `--base <piece start>`; you fix and spot-check a dispel; a second round only on the Lead's ruling (step 6).
 
 1. Find the PRD (a path, or an id under `docs/`); if none, ask.
-2. **After a build**, commit the slice. The after pass is one blind review. Only on a `PER_PIECE` diff (touching `scripts/risk-paths.mjs`'s list or the project's Security table), first break your own guards:
+2. **After a build**, commit the slice. The after pass is one blind review; its `--run-readers` command runs the tests. Only on a `PER_PIECE` diff (touching `scripts/risk-paths.mjs`'s list or the project's Security table), first break your guards:
    - Log each guard you removed as one line in `<git dir>/harteburn/mutations.jsonl` (`<git dir>`: `git rev-parse --git-common-dir`): `{"guard":"…","file":"…","break":"…","test":"…","result":"red"}`.
    - **At least one guard lists each ordinary way around it** in its `"escapes"`, each shown red by a test, or `"none, because <why>"`.
 3. Build the Prover's brief mechanically:
@@ -18,7 +18,7 @@ Run the Prover on the current change.
    Before mode adds "Required screen rows" (links, help, session, failure) for each screen the steps name, and refuses steps that name none unless `--no-screens "<why>"` (a staff command, a migration).
    When `docs/_house-rules.md` holds the client-deletes rule (a ⛔ line naming "delete" and "merge", or the marker `harteburn:client-deletes`), before mode quotes it; a Prover report without `Deletes and merges:` lines (or `Deletes and merges: none written: <why>`) goes back before the build.
    After a build, a first pass adds `--readers <file>` (one row per view that counts or shows a new outcome, found by grep: `| outcome | reader | found by |`) or `--no-new-outcome "<why>"`.
-   It prints the path of the brief it wrote. If it exits non-zero, report its message and stop.
+   It prints the brief's path. If it exits non-zero, report its message and stop.
 4. **The reading swarm (`PER_PIECE` diffs only).** `prove-prompt.mjs <prd path> --list-steps` counts the walkthrough's steps. `--steps a-b` counts positions in that list, not the PRD's numbers (gaps shift). With 4 or more, split them into 2–3 groups of consecutive steps, one brief each: `--mode after --steps 1-3 --role builds`, `--mode after --steps 4-6 --role reads`, and so on. Exactly one member is `--role builds`. Otherwise one Prover and one brief.
 5. **Dispatch everything in ONE message**:
    - each Prover (`harteburn:prover`) with exactly this prompt and nothing else: before a build, described `Before: piece <n>`, `Read <its brief path> and follow it.`; after, the whole text of `<its brief path>.prompt`;

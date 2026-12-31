@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.30.1 — 2026-12-31 (rc-faster piece 8)
+
+**The short check after a build is short.** On one real low-risk change it took 31.2 minutes on 0.30.0 and 6.5 now, against a target of 8 (one change, one run, in a repo whose tests all passed before the change; with five test files already failing it took 17.4).
+1. **Related tests run together.** The Prover's brief gives one command that runs every related test file, each in its own process, at most 8 at a time.
+2. **Only related tests are on the list.** It used to match everyday words such as `read` or `one` and named most of the suite. Such words are now skipped, and the brief says which. On the timed change it names 26 files, not 107. Not covered: tests that use a changed test helper, or a file in a language the list does not read; the brief says so. The full suite still runs before every release.
+3. **A low-risk check breaks nothing.** The brief now tells the Prover not to break guards on a low-risk change. Risky paths still get that check.
+4. **Help corrected.** Three claims were untrue: how long a check takes, which pieces get their own Security review (every one does), and what a wrongly sent Prover run counts for.
+
 ## 0.30.0 — 2026-12-30 (rc-faster)
 
 **HarteBurn asks you less and repeats fewer checks.** How much faster it is on a low-risk change is not measured yet.

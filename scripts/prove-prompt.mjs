@@ -42,9 +42,11 @@
 // Before a build, the dispatcher sends only "Read <path> and follow it."
 // After a build, it sends the entire contents of <path>.prompt verbatim.
 
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, realpathSync, statSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, openSync, closeSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { availableParallelism } from "node:os";
 import { join, dirname, isAbsolute, resolve, relative, basename } from "node:path";
+import { fileURLToPath } from "node:url";
 import { walkthrough, stepRanges, keepSteps, screensOf, SCREEN_ROWS, markdownTables } from "./walkthrough.mjs";
 import { proverPrompt } from "./prover-dispatch.mjs";
 import { createHash } from "node:crypto";
@@ -56,6 +58,62 @@ export { walkthrough, stepRanges, keepSteps, screensOf, SCREEN_ROWS };
 const { loadedFiles } = await import("./budgets.mjs").catch(() => ({ loadedFiles: () => [] }));
 
 const args = process.argv.slice(2);
+
+const PER_FILE_MS = 20 * 60_000;
+/** A word for a POSIX shell: plain when it needs no quotes. */
+const quoted = (p) => (/^[\w./:=@,+-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`);
+/**
+ * Runs a brief's readers list (PRD-RC-FASTER-8), each file in its own process with the gate's own command: up to 8 at a
+ * time, largest file first, so the longest does not start last; cargo commands one after another beside them, since they
+ * share one build folder. Never through a shell, so a file name is never read as a command. Each run's whole output goes
+ * to `<list>.out/`. A file that is missing, cannot start or outlasts its limit is red, never skipped.
+ */
+export async function runReaders(list, { cwd = process.cwd(), limitMs = PER_FILE_MS, say = console.log } = {}) {
+  const items = JSON.parse(readFileSync(list, "utf8"));
+  const out = `${resolve(list)}.out`;
+  mkdirSync(out, { recursive: true });
+  const env = { ...process.env };
+  // Set inside another `node --test`, this makes a child skip its files and pass.
+  delete env.NODE_TEST_CONTEXT;
+  const size = ({ file }) => { try { return statSync(join(cwd, file)).size; } catch { return 0; } };
+  const queue = items.map((x, i) => ({ ...x, log: join(out, `${i + 1}.log`) }));
+  const cargo = queue.filter((x) => x.argv[0] === "cargo");
+  const rest = queue.filter((x) => x.argv[0] !== "cargo").sort((a, b) => size(b) - size(a));
+  const red = [], live = new Set();
+  let ran = 0;
+  // Its whole process group, so a test's own children never outlive it, or this run.
+  const kill = (child) => { try { process.kill(-child.pid, "SIGKILL"); } catch {} };
+  const stop = () => { live.forEach(kill); process.exit(1); };
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(sig, stop);
+  const one = (x) => new Promise((done) => {
+    const end = (why) => { ran += 1; if (why) red.push({ ...x, why }); done(); };
+    if (!existsSync(join(cwd, x.file))) { x.log = ""; return end("no such file here"); }
+    const fd = openSync(x.log, "w");
+    let late = false, over = false;
+    const child = spawn(x.argv[0], x.argv.slice(1), { cwd, env, stdio: ["ignore", fd, fd], detached: true });
+    closeSync(fd);
+    live.add(child);
+    const timer = setTimeout(() => { late = true; kill(child); }, limitMs);
+    const finish = (why) => { if (over) return; over = true; clearTimeout(timer); live.delete(child); end(why); };
+    child.on("error", (e) => finish(`could not start: ${e.message}`));
+    child.on("close", (code, signal) => finish(late ? `stopped after ${Math.round(limitMs / 1000)} s` : code === 0 ? "" : `exit ${code ?? signal}`));
+  });
+  const lane = async (q) => { for (let x; (x = q.shift());) await one(x); };
+  // The cargo lane is one of the 8, and takes other files once its own are done.
+  const wide = Math.max(2, Math.min(8, availableParallelism() - 2));
+  const t0 = Date.now();
+  await Promise.all([lane(cargo).then(() => lane(rest)), ...Array.from({ length: wide - 1 }, () => lane(rest))]);
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.removeListener(sig, stop);
+  say(`ran ${ran} of ${items.length} in ${((Date.now() - t0) / 60_000).toFixed(1)} min, up to ${wide} at a time, ${Math.round(limitMs / 1000)} s each at most: ${red.length ? `${red.length} red` : "all green"}`);
+  for (const x of red) say(`red: ${x.argv.map(quoted).join(" ")} (${x.why})${x.log ? `; output: ${x.log}` : ""}`);
+  return red.length === 0 && ran === items.length;
+}
+if (args[0] === "--run-readers") {
+  let ok = false;
+  try { ok = await runReaders(args[1], args[2] === "--limit-s" && Number(args[3]) > 0 ? { limitMs: Number(args[3]) * 1000 } : {}); } catch (e) { console.error(`the readers list ${args[1] ?? "(none named)"} could not be run: ${e.message}`); }
+  process.exit(ok ? 0 : 1);
+}
+
 const VALUED = new Set(["--mode", "--base", "--steps", "--role", "--repass", "--verdict", "--lead-ruling", "--no-guards", "--ruling", "--removed", "--no-screens", "--readers", "--no-new-outcome"]);
 const opt = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const prdArg = args.find((a, i) => !a.startsWith("--") && !["before", "after"].includes(a) && !VALUED.has(args[i - 1]));
@@ -274,29 +332,36 @@ function mutationsPart(changed) {
 }
 
 const TEST_FILE = /(^|\/)tests?\/|(^|\/)__tests__\/|[._]test\.[a-z]+$|\.spec\.[a-z]+$|(^|\/)test_[^/]+\.py$/;
-const CODE_FILE = /\.(rs|py|ts|tsx|js|mjs|go|sql)$/;
+const CODE_EXT = "rs|py|ts|tsx|js|jsx|mjs|cjs|go|sql";
+const CODE_FILE = new RegExp(`\\.(${CODE_EXT})$`);
+const isCode = (f) => CODE_FILE.test(f) && !TEST_FILE.test(f);
 
+/** One file's changed lines, from its first hunk on. Each file is asked for by its own name: git's headers change shape with
+ * the reader's git settings, an odd name or a removed file, and reading names out of them lost real readers
+ * (PRD-RC-FASTER-8, the Prover's round 4). */
+function fileChanges(base, file) {
+  const lines = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--inter-hunk-context=0", "-U0", base, "--", `:(literal)${file}`], root).split("\n");
+  const at = lines.findIndex((l) => l.startsWith("@@"));
+  return { file, lines: at < 0 ? [] : lines.slice(at) };
+}
 /** Function names and string texts a diff changes in non-test code: the hunk's enclosing function,
- * functions defined on changed lines, and string literals of 12+ characters on changed lines (a
- * removed text is what its readers still expect). */
-export function changedTokens(diffU0) {
-  const fns = new Set();
+ * functions defined on changed lines, and string literals of 12+ characters on changed lines but imports (a
+ * removed text is what its readers still expect). changes: [{ file, lines }], from fileChanges. */
+export function changedTokens(changes) {
+  const fns = new Map(); // name → the file it changed in
   const texts = new Set();
-  let file = "";
-  for (const l of diffU0.split("\n")) {
-    const f = /^\+\+\+ b\/(.+)$/.exec(l);
-    if (f) { file = f[1]; continue; }
-    if (!file || TEST_FILE.test(file) || !CODE_FILE.test(file)) continue;
-    const h = /^@@ [^@]+ @@ .*?\b(?:fn|def|function)\s+([A-Za-z_]\w{2,})/.exec(l);
-    if (h) fns.add(h[1]);
-    if (!/^[+-](?![+-])/.test(l)) continue;
-    for (const m of l.matchAll(/\b(?:fn|def|function)\s+([A-Za-z_]\w{2,})|\b(?:const|let)\s+([A-Za-z_]\w{2,})\s*=\s*(?:async\s*)?\(/g)) fns.add(m[1] || m[2]);
+  for (const { file, lines } of changes) for (const l of lines) {
+    const h = /^@@ [^@]+ @@ .*?\b(?:fn|def|function|func(?:\s*\([^)]*\))?)\s+([A-Za-z_]\w{2,})/.exec(l);
+    if (h) fns.set(h[1], file);
+    if (!/^[+-]/.test(l)) continue;
+    for (const m of l.matchAll(/\b(?:fn|def|function|func(?:\s*\([^)]*\))?)\s+([A-Za-z_]\w{2,})|\b(?:const|let)\s+([A-Za-z_]\w{2,})\s*=\s*(?:async\s*)?\(/g)) fns.set(m[1] || m[2], file);
+    if (/^[+-]\s*(import\b|export\b.*\bfrom\b|\}\s*from\b)/.test(l)) continue;
     for (const m of l.matchAll(/"((?:[^"\\]|\\.){12,})"|'((?:[^'\\]|\\.){12,})'/g)) {
       const t = (m[1] ?? m[2]).split(/\{|\\/)[0].trim();
       if (t.length >= 12) texts.add(t);
     }
   }
-  return { fns: [...fns], texts: [...texts] };
+  return { fns, texts: [...texts] };
 }
 
 /** A crate's declared test programs: `autotests` and each `[[test]]` name + path. */
@@ -313,30 +378,83 @@ export function testTargets(cargoToml) {
  * its test files as modules of a declared program (connector-cloud's cc-server
  * `tests/it.rs`, 2026-10-26), so `--test <file>` names no target there: the
  * file runs as that program's `<file>::` tests, on nextest. */
-export function gateCommand(path, pkgOf, targetsOf = () => null) {
+export function gateCommand(path, pkgOf, targetsOf) {
+  const argv = gateArgv(path, pkgOf, targetsOf);
+  return argv ? argv.map(quoted).join(" ") : `${quoted(path)} (its own runner)`;
+}
+const CARGO_NAME = /^[A-Za-z0-9_][\w-]*$/;
+/** The same command as a list of arguments, for runReaders: built first, never split back out of the text, so a name
+ * stays one argument. Null for a file whose runner this script does not know, a name that would be read as an option, or one cargo could not hold. */
+export function gateArgv(path, pkgOf, targetsOf = () => null) {
   const rs = /^(.*?)\/tests\/([^/]+)\.rs$/.exec(path);
   if (rs) {
     const t = targetsOf(rs[1]);
     const own = t?.tests.find((x) => x.path === `tests/${rs[2]}.rs`);
-    if (t && !t.autotests && !own && t.tests.length === 1) {
-      return `cargo nextest run -p ${pkgOf(rs[1])} --test ${t.tests[0].name} -E 'test(/^${rs[2]}::/)'`;
-    }
-    return `cargo test -p ${pkgOf(rs[1])} --test ${own?.name ?? rs[2]}`;
+    const oneProgram = t && !t.autotests && !own && t.tests.length === 1;
+    const pkg = pkgOf(rs[1]), name = oneProgram ? t.tests[0].name : own?.name ?? rs[2];
+    if (![pkg, name, rs[2]].every((n) => CARGO_NAME.test(String(n ?? "")))) return null;
+    return oneProgram ? ["cargo", "nextest", "run", "-p", pkg, "--test", name, "-E", `test(/^${rs[2]}::/)`] : ["cargo", "test", "-p", pkg, "--test", name];
   }
-  if (/\.py$/.test(path)) return `python3 -m pytest ${path}`;
-  if (/\.m?js$/.test(path)) return `node --test ${path}`;
-  return `${path} (its own runner)`;
+  // Read as an option, with "./" before it too: node --test drops the "./" (seen on v22.24.0).
+  if (path.startsWith("-")) return null;
+  if (/\.py$/.test(path)) return ["python3", "-m", "pytest", path];
+  if (/\.m?js$/.test(path)) return ["node", "--test", path];
+  return null;
 }
-
+let readersList = [];
+const file = join(stateDir(gitDir), `prove-${Date.now()}${suffix}.md`);
+// Said on every after pass, with a list or without: an attack test can be a CI step, a scanner rule or a script (Security on 6e938cd).
+const RUN_OTHERS = "Run yourself every other test that mode 1 wrote or the diff adds or changes, each its own way (the CI step's command, the scanner, the script); every one must pass.";
+const runFirst = () => !readersList.length ? "" : " Start the \"Readers and callers\" command first; it runs the diff's own tests too. Read the change while it runs" + (floor.length ? ", and remove no guard in that worktree until it has finished." : ".") + " Rerun a red file alone before you judge it.";
+/** The test files that hold a changed word. A word is a changed function's name, or a changed code file's name with or
+ * without its extension (for `index`, `mod`, `lib`, `main` and `__init__` its folder's name too), matched whole, in any
+ * language. A word in more than 20 test files, and more than a tenth of them, points at nothing (a helper named `read`
+ * or `one` put nearly every test on the list, PRD-RC-FASTER-8): it is skipped, and the brief says so. A file's own
+ * name, extension included, is never skipped. Which functions a
+ * test could call is not worked out from the code: three tries at that each dropped a real reader (2026-12-31). */
+function relatedTests({ fns, files, tests, find }) {
+  const words = new Map(fns), whole = new Set();
+  for (const f of files) {
+    const name = basename(f), stem = name.replace(/\.[^.]+$/, ""), dir = basename(dirname(f));
+    words.set(name, f).set(stem, f);
+    if (!/^(index|mod|lib|main|__init__)$/.test(stem)) whole.add(name);
+    else if (dir && dir !== ".") words.set(dir, f);
+  }
+  const common = [], hits = [];
+  for (const [w, from] of words) {
+    const found = find([w], ["-w"]);
+    if (!whole.has(w) && found.length > 20 && found.length > tests / 10) common.push([w, from, found.length]);
+    else hits.push(...found);
+  }
+  return { words: [...words.keys()], common, hits };
+}
 function readersPart(base) {
-  const { fns, texts } = changedTokens(git(["diff", "-U0", base, "--", "."], root));
-  const tokens = [...fns, ...texts].slice(0, 60);
+  // The changed files come from git itself, never from the diff's text: a removed one, and both names of a renamed one, count.
+  const changedFiles = git(["diff", "--name-only", "--no-renames", "-z", base, "--", "."], root).split("\0");
+  const readText = (f) => { try { const p = join(root, f); return lstatSync(p).isFile() ? readFileSync(p, "utf8") : ""; } catch { return ""; } };
+  const newFiles = git(["ls-files", "--others", "--exclude-standard", "-z"], root).split("\0");
+  const files = [...changedFiles, ...newFiles].filter(isCode);
+  const { fns, texts } = changedTokens([...changedFiles.filter(isCode).map((f) => fileChanges(base, f)), ...newFiles.filter(isCode).map((f) => ({ file: f, lines: readText(f).split("\n").map((l) => `+${l}`) }))]);
   const head = "\n## Readers and callers: run them the gate's way\n\n";
-  if (!tokens.length) return head + "The diff changes no function or string in code; nothing to list.\n";
-  let hits = [];
-  try {
-    hits = git(["grep", "-l", "-F", ...tokens.flatMap((t) => ["-e", t]), "--", "."], root).split("\n").filter((f) => f && TEST_FILE.test(f));
-  } catch {}
+  // The diff's own test files, whether or not they hold a changed name, so one command runs both.
+  const own = [...changedFiles, ...newFiles].filter((f) => TEST_FILE.test(f) && !FIXTURE_PATH.test(f) && existsSync(join(root, f)));
+  if (![...files, ...texts, ...own].length) return head + `The diff changes no code file this list reads (${CODE_EXT.split("|").map((x) => `.${x}`).join(" ")}) and no test file; nothing to run. If it changes another kind of file that a test uses, run that test yourself.\n`;
+  // A fixture under a tests folder is data for a test, not a test the gate runs. git grep exits 1 when nothing matches.
+  // One name per code span, whatever it holds.
+  const plain = (x) => x.replace(/[`\r\n]/g, "?");
+  const isTest = (f) => !!f && TEST_FILE.test(f) && !FIXTURE_PATH.test(f);
+  const find = (some, how = []) => {
+    if (!some.length) return [];
+    // The patterns go in on stdin, so no number of them is too long for a command line; any failure but "no match" stops the brief.
+    try {
+      return execFileSync("git", ["grep", "--no-color", "-l", "-z", "-F", ...how, "-f", "-", "--", "."], { cwd: root, encoding: "utf8", input: some.join("\n") + "\n", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(isTest);
+    } catch (e) {
+      if (e.status === 1) return [];
+      fail(`refused: the search for the tests that name what this diff changes failed (${String(e.stderr || e.message).trim().split("\n")[0]}), so the list would be short.`, 1);
+    }
+  };
+  const { words, common, hits } = relatedTests({ fns, files, tests: git(["ls-files", "-z"], root).split("\0").filter(isTest).length, find });
+  hits.push(...find(texts));
   const pkgOf = (dir) => {
     try {
       return /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(root, dir, "Cargo.toml"), "utf8"))?.[1] || dir.split("/").pop();
@@ -351,11 +469,16 @@ function readersPart(base) {
       return null;
     }
   };
-  const cmds = [...new Set(hits.map((f) => gateCommand(f, pkgOf, targetsOf)))];
+  const byCmd = new Map([...own, ...hits].map((f) => [gateCommand(f, pkgOf, targetsOf), f]));
+  const cmds = [...byCmd.keys()];
+  // A swarm's reading member runs nothing.
+  readersList = role === "reads" ? [] : [...byCmd.values()].map((f) => ({ file: f, argv: gateArgv(f, pkgOf, targetsOf) })).filter((x) => x.argv);
+  const byHand = cmds.length - readersList.length;
   return head +
-    `Every test file that names a function or string this diff changes (${fns.length} functions, ${texts.length} texts, \`git grep -F\`). Run each once with the command shown, one process per test binary as the gate runs it, besides your own nextest run: a race between tests, or a reader of a changed text, shows only this way.\n\n` +
-    (cmds.length ? cmds.map((c) => "- `" + c + "`").join("\n") : "none found: say so, and name the readers you checked by hand") +
-    `\n\n<details><summary>What was searched</summary>\n\n${tokens.map((t) => "- `" + t.replace(/`/g, "'") + "`").join("\n")}\n</details>\n`;
+    `Every test file this diff adds or changes, and every one that names a changed code file (${CODE_EXT.split("|").map((x) => `.${x}`).join(" ")}, outside test folders and test-named files). Not covered: tests that use a changed test helper, or a changed file of another kind; look for those yourself. Added as a help, and not sure to be complete: tests that name a changed function or hold a changed text. Searched with \`git grep\`: ${words.length - common.length} words, ${texts.length} texts.${common.length ? ` Skipped as everyday words: ${common.map(([w, from, n]) => `\`${plain(w)}\` (${plain(from)}, in ${n} test files)`).join(", ")}. If a step depends on one of these, look for its reader by the changed file's path.` : ""}\n\n` +
+    (readersList.length ? `Run them all with this one command, in the warm worktree, in the background (it may take minutes). It gives each file its own process, as the gate does, several at a time, and prints each red one with where its output is:\n\n    node ${quoted(fileURLToPath(import.meta.url))} --run-readers ${quoted(`${file}.readers.json`)}\n\nA red file is rerun with its own command below: green alone means a race, red alone a defect unless it is red at the diff's base too.${byHand ? ` It does not run the ${byHand} marked "its own runner": run those yourself.` : ""}\n\nWhat it runs:\n\n` : "") +
+    (cmds.length ? cmds.map((c) => "- `" + plain(c) + "`").join("\n") : "none found: say so, and name the readers you checked by hand") +
+    `\n\n<details><summary>What was searched</summary>\n\n${[...words.filter((w) => !common.some(([c]) => c === w)), ...texts].map((t) => "- `" + plain(t) + "`").join("\n")}\n</details>\n`;
 }
 
 /** A guard log's rows that break a guard (not the builder's full runs), and whether any lists its
@@ -419,18 +542,7 @@ export function ledgerRows(text) {
 }
 
 /** Loaded files (agents, skills, ethos.md, bookends.md) a -U0 diff removes non-blank lines from. */
-export function removedFromLoaded(diffU0, loaded) {
-  const set = new Set(loaded);
-  const hit = new Set();
-  let file = "";
-  for (const l of diffU0.split("\n")) {
-    const f = /^--- (?:a\/(.+)|\/dev\/null)$/.exec(l);
-    if (f) { file = f[1] ?? ""; continue; }
-    if (l.startsWith("+++")) continue;
-    if (set.has(file) && /^-.*\S/.test(l)) hit.add(file);
-  }
-  return [...hit];
-}
+export const removedFromLoaded = (changes) => changes.filter(({ lines }) => lines.some((l) => /^-.*\S/.test(l))).map(({ file }) => file);
 
 /** The Architect's ruling must say which stored values it changes, and each one's readers. */
 export function rulingProblem(text) {
@@ -506,7 +618,7 @@ if (mode === "after") {
     refuse(`refused: test fixture data with no source: ${untagged.join(", ")}. Add one comment in its added lines (for a fixtures/ file, in it or in an added line naming its file name): "fixture: production <the read>" (the command and date it was fetched with) or "fixture: made up, because <why>" (why production's shape does not matter here). Detected: a file under fixtures/, or a test file's added literal of 3+ fields.`);
   }
   // (c) Retro 2026-10-28 Change 2: a sentence removed from a loaded file says where its rule still lives.
-  const loadedHit = removedFromLoaded(git(["diff", "-U0", base, "--", "."], root), loadedFiles(root));
+  const loadedHit = removedFromLoaded(loadedFiles(root).map((f) => fileChanges(base, f)));
   const ledger = opt("--removed");
   if (args.includes("--removed")) {
     const ok = ledger && existsSync(ledger) && ledgerRows(readFileSync(ledger, "utf8")) > 0;
@@ -631,9 +743,9 @@ const task =
     ? "Mode 1 (before the build): turn every walkthrough step into a failing test, run each, and confirm it fails for the right reason. An abuse-case Done line gets an attack test that runs where its defence runs (a CI step, a scanner rule, a script), not only in the product's test framework, red on HEAD. Run that defence locally in the warm worktree (the CI step's own command, the scanner with the repo's config); never push to trigger it. Report one line per step." +
       (deletesPart ? " The house rules hold the client-deletes rule: add the \"Deletes and merges:\" lines its section asks for." : "")
     : !floor.length
-    ? "Mode 2 (after the build): one blind review of this change against the walkthrough. Run the diff's tests. Run the Readers and callers list once, each with its gate command. For each step, read the code that does it and the test that would fail without it. Look at the page for anything a person sees. Then one verdict: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but no test would catch a step breaking: list each, the builder pins it, no re-pass). Name the tests. Tag each find `regression of this diff? y/n`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a \"conforms\" without it is a defect." +
+    ? `Mode 2 (after the build): one blind review of this change against the walkthrough. ${runFirst().trimStart() && `${runFirst().trimStart()} `}${RUN_OTHERS} Break no guard and mutate nothing: this change is low-risk, and a gap is named by reading. For each step, read the code that does it and the test that would fail without it. Look at the page for anything a person sees. Then one verdict: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but no test would catch a step breaking: list each, the builder pins it, no re-pass). Name the tests. Tag each find \`regression of this diff? y/n\`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a "conforms" without it is a defect.` +
       (round > 1 ? ` This is round ${round}, after a defect: the brief carries the earlier verdict, and the diff runs only from the commit that round tested.` : "")
-    : "Mode 2 (after the build): give one verdict on this change against the walkthrough: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but a test stays green with its guard gone: list each, the builder pins it, no re-pass). Run the Readers and callers list once, each with its gate command, before your verdict. Test names, a red-on-removal, and the screen for anything a person sees. Sweep every guard your steps depend on and list every survivor, not only the first red; when two or more share a cause, name the class and its structural fix. Tag each find `regression of this diff? y/n`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a \"conforms\" without it is a defect." +
+    : `Mode 2 (after the build): give one verdict on this change against the walkthrough: **proven**; **defect** (the code does not do a step: the only verdict that blocks); or **proven, gaps to pin** (the code is right, but a test stays green with its guard gone: list each, the builder pins it, no re-pass).${runFirst()}${role === "reads" ? "" : ` ${RUN_OTHERS}`} Test names, a red-on-removal, and the screen for anything a person sees. Sweep every guard your steps depend on and list every survivor, not only the first red; when two or more share a cause, name the class and its structural fix. Tag each find \`regression of this diff? y/n\`, measured against the diff's base (y: the base did not do it). A classifier or filter change carries a before/after count over every real input set it touches, each lost member named; a "conforms" without it is a defect.` +
       (round > 1 ? ` This is round ${round}, after a defect: the brief carries the earlier verdict, and the diff runs only from the commit that round tested.` : "");
 
 const out =
@@ -649,8 +761,8 @@ const out =
   diffPart;
 
 mkdirSync(stateDir(gitDir), { recursive: true });
-const file = join(stateDir(gitDir), `prove-${Date.now()}${suffix}.md`);
 writeFileSync(file, out);
+if (readersList.length) writeFileSync(`${file}.readers.json`, JSON.stringify(readersList, null, 1) + "\n");
 // The Prover's whole dispatch prompt, beside the brief: /prove sends exactly this file's text.
 if (dispatch) writeFileSync(`${file}.prompt`, dispatch(file));
 // Every after-mode brief has its row, round 1 too, so /retro counts each pass per PRD and steps and a

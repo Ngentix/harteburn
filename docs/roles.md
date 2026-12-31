@@ -44,7 +44,7 @@ There is no Engineer agent. The owner decided on 2026-10-14 that the Tech Lead b
 
 **Reads:** the PRD's acceptance walkthrough, the diff, and the running page. **Never:** the builder's own account of what they did or whether it works. If anything it receives reads like one, it says so first and ignores it.
 
-**How the "never" is enforced:** the Prover's prompt is assembled by a script, `scripts/prove-prompt.mjs`, from the walkthrough and `git diff`, not written by the Tech Lead. Before a build the Tech Lead's whole dispatch is "Read <file> and follow it."; after a build it is the whole text of `<file>.prompt`, which the script writes beside the brief, and a Prover run dispatched any other way never counts for a push. A summary sitting in the repo reaches the Prover only if it is part of the change, and then the charter tells it to flag it. Both cases are tested.
+**How the "never" is enforced:** the Prover's prompt is assembled by a script, `scripts/prove-prompt.mjs`, from the walkthrough and `git diff`, not written by the Tech Lead. Before a build the Tech Lead's whole dispatch is "Read <file> and follow it."; after a build it is the whole text of `<file>.prompt`, which the script writes beside the brief, and a Prover run dispatched any other way does not count as the piece's proof. A summary sitting in the repo reaches the Prover only if it is part of the change, and then the charter tells it to flag it. Both cases are tested.
 
 **Modes** (the charter, [`agents/prover.md`](../agents/prover.md), is the source: Mode 0 at Slices, Mode 1 before the build, Mode 2 the verdict, Mode 3 on a PRD panel, and the re-pass). In brief:
 
@@ -52,7 +52,7 @@ There is no Engineer agent. The owner decided on 2026-10-14 that the Tech Lead b
 2. **After the build, the verdict.**
    - It runs the tests; every one must pass.
    - After a build it does one blind review. Only on a `PER_PIECE` diff, it reads the builder's own mutation results (in its brief) and re-runs one only when it looks wrong. There it also removes the guards the builder did not, sees each test go red, and restores the guard. A test that stays green with its guard gone proves nothing.
-   - It builds and mutates only in its own warm worktree (`<git dir>/harteburn/prover-wt`), never in the working tree, so a pass takes 8 minutes or less (2026-10-18: a cold copy per pass averaged 13.1 minutes and filled the disk).
+   - It builds and mutates only in its own warm worktree (`<git dir>/harteburn/prover-wt`), never in the working tree (2026-10-18: a cold copy per pass averaged 13.1 minutes and filled the disk). One command in its brief (`--run-readers`) runs every test file the change touches, several at a time. The target for a low-risk change is 8 minutes; the long check on a `PER_PIECE` path takes longer.
    - On a `PER_PIECE` diff (`scripts/risk-paths.mjs`, or a path the project's own Security-domain table names) with a walkthrough of 4 or more steps it works as a swarm of 2–3: one member builds, the others only read their steps. The change is proven only when every member says so.
    - It looks at the page for anything a person sees.
    - It checks exact shapes, such as "exactly once", not "at least", and the negative case.
